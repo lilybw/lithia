@@ -12,7 +12,13 @@
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_key = :: lithia :: __private :: KeyArg :: new (id ) ;
     let __lithia_shape : :: lithia :: __private :: Policies = :: lithia :: __private :: Policies :: new () ;
-    let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& [] ) ;
+    let __lithia_p0 = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
+        } ;
+        (&& && :: lithia :: __private :: DetectTarget ((size ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
+    } ;
+    let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& [& __lithia_p0 ] ) ;
     let __lithia_reclaim = :: lithia :: __private :: reclaim_source (& :: lithia :: __private :: KeyLookupArg :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & [] , & __lithia_inputs ) ;
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
     let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
@@ -20,29 +26,13 @@
         let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
         {
             {
-                let __lithia_made_of = {
-                    let __lithia_p0 = {
-                        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                            MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
-                        } ;
-                        (& & & & :: lithia :: __private :: DetectTarget ((0u32 ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
-                    } ;
-                    let __lithia_p1 = {
-                        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                            MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
-                        } ;
-                        (& & & & :: lithia :: __private :: DetectTarget ((size ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
-                    } ;
-                    let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& [& __lithia_p0 , & __lithia_p1 ] ) ;
-                    __lithia_inputs
-                } ;
                 let __lithia_written = size * 2 ;
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
                     EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                 } ;
                 let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_written ) ;
                 __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
-                :: lithia :: __private :: emit_value_made_of (__lithia_run , __lithia_value , __lithia_made_of ) ;
+                :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
             }
         }
     } ;

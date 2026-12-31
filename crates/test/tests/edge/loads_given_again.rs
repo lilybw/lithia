@@ -282,11 +282,10 @@ macro_rules! stays {
 #[lithia::test]
 async fn a_write_from_outside_stays_as_the_block_gives_the_same() {
     stays!(true, |read| node!((b: u32) { let _read: u32 = read; emit { b: 1 }; 1u32 }, { key: 1u8 }));
+    // A load is compared by what the block uses, which `read` isn't of.
     stays!(true, |read| {
-        node!(
-            (b: u32 { init: 0 }) { let _read: u32 = read; emit { b: there(1), node: there(1) }; },
-            { key: 1u8, init: 0u32 }
-        )
+        let _read: u32 = read;
+        node!((b: u32 { init: 0 }) { emit { b: there(1), node: there(1) }; }, { key: 1u8, init: 0u32 })
     });
 }
 
@@ -345,73 +344,6 @@ async fn a_write_from_outside_ends_as_the_block_gives_another() {
             { key: 1u8, no_equals }
         )
     });
-}
-
-/// A load from outside that comes while the block's loads are compared with those before is the later write: it stays,
-/// though the block gives the node no more the load that it held until then.
-#[lithia::test]
-async fn a_load_from_outside_beside_the_comparison_of_loads_stays() {
-    /// What a load is made of: compared once `reached` is there to say so, which waits for `goes_on`.
-    #[derive(Clone)]
-    struct Compared(Arc<std::sync::OnceLock<()>>, Arc<AtomicBool>, Arc<AtomicBool>);
-
-    impl PartialEq for Compared {
-        fn eq(&self, _: &Compared) -> bool {
-            if self.0.get().is_some() {
-                self.1.store(true, Ordering::SeqCst);
-                while !self.2.load(Ordering::SeqCst) {
-                    std::thread::yield_now();
-                }
-            }
-            true
-        }
-    }
-
-    async fn made_of(_: Compared) -> u32 {
-        3
-    }
-
-    let compared: Compared = Compared(Arc::default(), Arc::default(), Arc::default());
-    let Compared(waits, reached, goes_on): Compared = compared.clone();
-    let source: SourceHandle<u32> = node!(1);
-    let never: Arc<Semaphore> = Arc::new(Semaphore::new(0));
-    let made: Made<SourceHandle<u32>> = Made::default();
-    let kept: Made<SourceHandle<u32>> = made.clone();
-    let _maker = node!(|source| {
-        let read: u32 = *source.get();
-        let (compared, never): (Compared, Arc<Semaphore>) = (compared.clone(), never.clone());
-        let store = node!(
-            (b: u32 { init: 0 }) {
-                emit { b: made_of(compared.clone()) };
-                if read == 1 {
-                    emit { node: gated(never, 1) };
-                }
-            },
-            { key: 1u8, init: 0u32 }
-        );
-        keep(kept, store.node.handle().clone());
-    });
-    let own: SourceHandle<u32> = made_after(&made, 1).await;
-    waits.set(()).unwrap();
-    let opened: Arc<Semaphore> = Arc::new(Semaphore::new(0));
-    let writer: std::thread::JoinHandle<()> = {
-        let (own, gate, runtime): (SourceHandle<u32>, Arc<Semaphore>, tokio::runtime::Handle) =
-            (own.clone(), opened.clone(), tokio::runtime::Handle::current());
-        std::thread::spawn(move || {
-            while !reached.load(Ordering::SeqCst) {
-                std::thread::yield_now();
-            }
-            let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
-            own.load(gated(gate, 42));
-            goes_on.store(true, Ordering::SeqCst);
-        })
-    };
-    source.set(2);
-    made_after(&made, 2).await;
-    writer.join().unwrap();
-    opened.add_permits(1);
-    lithia::testing::settled(&own).await;
-    assert_eq!((*own.get(), *own.state().get()), (42, State::Ready));
 }
 
 /// An output disposed of while its keyed host's block runs again takes no load the block gives it: neither `flush` nor

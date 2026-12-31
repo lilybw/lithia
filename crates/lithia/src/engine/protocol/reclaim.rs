@@ -16,9 +16,7 @@ use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{
-    CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadGiven, has_key,
-};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, has_key};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
@@ -163,25 +161,28 @@ pub(crate) fn refresh<Body: BodyPart>(
 }
 
 /// Hands a reclaimed source node what the new creation's block left as it ran, each compared for itself: a value with the
-/// one given last, a load by what each is made of (spec §4.7, §10.1, Keyed nodes).
+/// one given last, a load by all that the block captures, which `unchanged` compares (spec §4.7, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
     inputs: CapturedComparisonInputs,
+    unchanged: bool,
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
-    // Compared first, as that runs user code: whatever comes from outside meanwhile is the later write.
-    let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
-        loads.into_iter().partition(|load: &UnstartedLoad| was_given(node.as_node(), load));
+    let gave_a_load = |load: &UnstartedLoad| -> bool {
+        matches!(node.as_node().reclaimed_by_key().last_given.lock().of(load.load.output), LastGiven::Load)
+    };
+    let (given_already, starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
+        loads.into_iter().partition(|load: &UnstartedLoad| unchanged && gave_a_load(load));
     let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
     // Each run is compared with the one before it: what this one gives nothing, the next gives anew. A load that starts is
     // noted once it takes its place.
     let given_a_value = (0..).zip(outputs).map(|(index, cell): (u32, &Arc<dyn AnyOutput>)| -> (Option<u32>, bool) {
-        (Some(index), !matches!(cell.first_given(), LastGiven::Nothing))
+        (Some(index), matches!(cell.first_given(), LastGiven::Value(_)))
     });
     let given_nothing = std::iter::once((None, emitted.is_some()))
         .chain(given_a_value)
@@ -214,23 +215,11 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
         keep_inputs(node, inputs);
         return;
     }
-    let given: Vec<LoadGiven> = UnstartedLoad::take_what_each_is_made_of(&mut starting);
+    let started: Vec<Option<u32>> = starting.iter().map(|load: &UnstartedLoad| load.load.output).collect();
     replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
         body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), dropped)
     });
-    let given = given.into_iter().map(|(output, made_of): LoadGiven| (output, LastGiven::Load(made_of)));
-    note_given(node.as_node(), given);
-}
-
-/// Whether the maker of `node` gave a load made of the same last where `load` goes; compared with no lock held.
-fn was_given(node: &dyn AnyNode, load: &UnstartedLoad) -> bool {
-    let last: LastGiven = node.reclaimed_by_key().last_given.lock().of(load.load.output);
-    let same: bool = match (&last, &load.made_of) {
-        (LastGiven::Load(last), Some(made_of)) => last.same(made_of),
-        _ => false,
-    };
-    drops::drop_later(last, node.identity().runtime());
-    same
+    note_given(node.as_node(), started.into_iter().map(|output: Option<u32>| (output, LastGiven::Load)));
 }
 
 /// Notes what the maker of `node` gave its outputs and its own value.

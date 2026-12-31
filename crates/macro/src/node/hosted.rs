@@ -21,10 +21,10 @@ use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
 use super::creation::{Creation, RunsBody};
+use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
 use super::keyed::{KeyArg, detectors};
-use super::load_inputs::LoadInputs;
 use super::options::{OptionChains, implicit_comparator, with_policy};
 use super::target::{SubGraphTarget, unit_tail};
 
@@ -51,9 +51,6 @@ pub(super) struct LowerEmit<'a> {
     outputs: &'a [OutputSpec],
     /// Why this body may not emit `node`, if it may not.
     no_node: Option<&'static str>,
-    /// What the loads given by the emits being lowered are made of, where those run in the call that makes a keyed node,
-    /// which compares each with the one given before (spec §4.7).
-    loads: Option<LoadInputs>,
     /// The tokens whose type is known: written, or fixed by an emit before.
     typed: HashSet<String>,
     /// What each value that says whether it is awaited, by `emit_awaits`, is for: the token it writes through.
@@ -125,12 +122,7 @@ pub(super) fn returned_kind(held: bool) -> TokenStream {
 
 impl<'a> LowerEmit<'a> {
     /// Lowers the emits of a body, to `outputs` and the node's own value, whose type is known if `held`.
-    pub(super) fn new(
-        outputs: &'a [OutputSpec],
-        held: bool,
-        no_node: Option<&'static str>,
-        loads: Option<LoadInputs>,
-    ) -> LowerEmit<'a> {
+    pub(super) fn new(outputs: &'a [OutputSpec], held: bool, no_node: Option<&'static str>) -> LowerEmit<'a> {
         let mut typed: HashSet<String> = outputs
             .iter()
             .enumerate()
@@ -140,25 +132,12 @@ impl<'a> LowerEmit<'a> {
         if held {
             typed.insert(node_token().to_string());
         }
-        LowerEmit { outputs, no_node, loads, typed, awaits: Vec::new(), errors: None }
-    }
-
-    /// Lowers the emits of `body`, the block of a source node, statement by statement.
-    fn lower_block(&mut self, body: &mut syn::Block) {
-        for (statement, stmt) in body.stmts.iter_mut().enumerate() {
-            if let Some(loads) = &mut self.loads {
-                loads.enter(statement);
-            }
-            self.visit_stmt_mut(stmt);
-        }
-        if let Some(loads) = self.loads.take() {
-            body.stmts.splice(0..0, loads.bound_first());
-        }
+        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), errors: None }
     }
 
     /// The emit of `written` to what `token` writes: its type says whether it is called, handed over or written as it is,
-    /// and parentheses keep it (spec §3.1, §3.6). `inputs` are what a load it gives is compared by, if it is.
-    fn emit_of(&mut self, token: &Ident, written: &Expr, inputs: Option<TokenStream>, at: Span) -> TokenStream {
+    /// and parentheses keep it (spec §3.1, §3.6).
+    fn emit_of(&mut self, token: &Ident, written: &Expr, at: Span) -> TokenStream {
         let of_value: Span = syn::spanned::Spanned::span(written);
         let lithia: TokenStream = crate::krate::lithia_at(of_value);
         let known: bool = !self.typed.insert(token.to_string());
@@ -168,8 +147,6 @@ impl<'a> LowerEmit<'a> {
             literal if is_a_literal(literal) => Some(written.to_token_stream()),
             _ => None,
         };
-        // Taken before the expression is evaluated, which may consume what it is made of.
-        let inputs: Option<TokenStream> = inputs.filter(|_: &TokenStream| kept.is_none());
         let (binding, value): (TokenStream, TokenStream) = if let Some(kept) = kept {
             let value: TokenStream =
                 quote_spanned!(of_value=> #lithia::__private::EmitsValue.__lithia_value(#token, #kept));
@@ -200,15 +177,8 @@ impl<'a> LowerEmit<'a> {
         let awaits: Ident = emit_awaits(self.awaits.len());
         self.awaits.push(token.clone());
         let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia_at(at), run_token());
-        let (inputs, emit): (TokenStream, TokenStream) = match inputs {
-            None => (TokenStream::new(), quote_spanned!(at=> #lithia::__private::emit_value(#run, __lithia_value))),
-            Some(inputs) => (
-                quote!(let __lithia_made_of = #inputs;),
-                quote_spanned!(at=> #lithia::__private::emit_value_made_of(#run, __lithia_value, __lithia_made_of)),
-            ),
-        };
+        let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run, __lithia_value));
         quote!({
-            #inputs
             #binding
             let __lithia_value = #value;
             #awaits.__lithia_said_by(&__lithia_value);
@@ -313,12 +283,7 @@ impl VisitMut for LowerEmit<'_> {
         }
         let mut seen: HashSet<String> = HashSet::new();
         let mut emits: Vec<TokenStream> = Vec::new();
-        let first_part: Option<usize> = self.loads.as_mut().and_then(LoadInputs::enter_emit);
-        for (index, field) in lit.fields.iter_mut().enumerate() {
-            // As it is written, before the emits in it are lowered.
-            let inputs: Option<TokenStream> = self.loads.as_mut().and_then(|loads: &mut LoadInputs| {
-                loads.made_of(&field.expr, first_part.map(|first: usize| first + index))
-            });
+        for field in &mut lit.fields {
             self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
@@ -336,87 +301,16 @@ impl VisitMut for LowerEmit<'_> {
                 combine(&mut self.errors, syn::Error::new_spanned(name, format!("{what}`{name}` is named twice")));
                 continue;
             }
-            emits.push(self.emit_of(&token, &field.expr, inputs, name.span()));
+            emits.push(self.emit_of(&token, &field.expr, name.span()));
         }
         // One write a name, in the order written (spec §3.6).
         *expr = syn::parse_quote!({ #(#emits)* });
-    }
-
-    fn visit_expr_async_mut(&mut self, block: &mut syn::ExprAsync) {
-        // It runs once the node exists, as the load it gives: what it emits is that load's.
-        let loads: Option<LoadInputs> = self.loads.take();
-        syn::visit_mut::visit_expr_async_mut(self, block);
-        self.loads = loads;
-    }
-
-    fn visit_expr_closure_mut(&mut self, closure: &mut syn::ExprClosure) {
-        let owns: bool = closure.capture.is_some();
-        let within: Option<bool> = self.loads.as_mut().map(|loads: &mut LoadInputs| loads.enter_closure(owns));
-        syn::visit_mut::visit_expr_closure_mut(self, closure);
-        if let (Some(loads), Some(within)) = (&mut self.loads, within) {
-            loads.leave_closure(within);
-        }
     }
 }
 
 /// Whether `expr` is a literal or its like, neither a function nor a future (spec §3.1).
 fn is_a_literal(expr: &Expr) -> bool {
     matches!(expr, Expr::Lit(_) | Expr::Tuple(_) | Expr::Array(_) | Expr::Struct(_) | Expr::Range(_) | Expr::Repeat(_))
-}
-
-/// Notes, wherever a keyed node's block returns a value, what that value is made of, as the emit of it would (spec §4.7).
-struct NotesReturned<'a>(&'a mut LoadInputs);
-
-impl NotesReturned<'_> {
-    /// Has `block` note it at its tail and at each `return`.
-    fn note_in(block: &mut syn::Block, loads: &mut LoadInputs) {
-        let mut notes: NotesReturned<'_> = NotesReturned(loads);
-        for (statement, stmt) in block.stmts.iter_mut().enumerate() {
-            notes.0.enter(statement);
-            notes.visit_stmt_mut(stmt);
-        }
-        if let Some(syn::Stmt::Macro(tail)) = block.stmts.last()
-            && tail.semi_token.is_none()
-        {
-            let tail: syn::ExprMacro = syn::ExprMacro { attrs: tail.attrs.clone(), mac: tail.mac.clone() };
-            block.stmts.pop();
-            block.stmts.push(syn::Stmt::Expr(Expr::Macro(tail), None));
-        }
-        let Some(syn::Stmt::Expr(tail, None)) = block.stmts.last_mut() else { return };
-        // An `emit` notes its own, and a loop returns nothing.
-        if as_emit(tail).is_none() && !matches!(tail, Expr::ForLoop(_) | Expr::While(_) | Expr::Return(_)) {
-            notes.note(tail);
-        }
-    }
-
-    fn note(&mut self, returned: &mut Expr) {
-        if is_a_literal(ungroup_all(returned)) {
-            return;
-        }
-        let Some(inputs) = self.0.made_of(returned, None) else { return };
-        let lithia: TokenStream = crate::krate::lithia();
-        let noted: syn::Stmt = syn::parse_quote!(#lithia::__private::returned_value_made_of(#inputs););
-        // Not read again as a statement, which `match x { … } + 2` would end at its `}`.
-        let value: syn::Stmt = syn::Stmt::Expr(returned.clone(), None);
-        let block: syn::Block = syn::Block { brace_token: syn::token::Brace::default(), stmts: vec![noted, value] };
-        *returned = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
-    }
-}
-
-impl VisitMut for NotesReturned<'_> {
-    fn visit_expr_return_mut(&mut self, exit: &mut syn::ExprReturn) {
-        if let Some(returned) = exit.expr.as_deref_mut() {
-            syn::visit_mut::visit_expr_mut(self, returned);
-            self.note(returned);
-        }
-    }
-
-    // What these return is their own.
-    fn visit_expr_closure_mut(&mut self, _: &mut syn::ExprClosure) {}
-
-    fn visit_expr_async_mut(&mut self, _: &mut syn::ExprAsync) {}
-
-    fn visit_item_mut(&mut self, _: &mut syn::Item) {}
 }
 
 /// Finds the emits in a body or a value: the first one's `emit`, and what they name, outputs and `node`, the node's own
@@ -835,14 +729,8 @@ pub(super) fn expand_source_host(
     let written: Vec<syn::Stmt> = body.stmts.clone();
     let never: HashSet<String> = never_pending(&written);
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
-    let mut loads: Option<LoadInputs> = key.map(|_: &KeyArg| LoadInputs::of_block(block));
-    if let Some(loads) = &mut loads
-        && !target.unit_host()
-    {
-        NotesReturned::note_in(&mut body, loads);
-    }
-    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node, loads);
-    lower.lower_block(&mut body);
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
+    lower.visit_block_mut(&mut body);
     let awaits: Vec<Ident> = lower.awaits;
     if let Some(errors) = lower.errors {
         return Err(errors);
@@ -910,11 +798,11 @@ pub(super) fn expand_source_host(
         );
         __lithia_made
     };
+    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
     let creation: Creation<'_> = Creation {
         site,
         dependencies: TokenStream::new(),
-        // Each emit compares what it gives for itself.
-        detectors: detectors(&[], false, &HashSet::new()),
+        detectors: detectors(&names, self_class.is_some(), &evaluated),
         body: RunsBody::InTheCall,
         outputs: has_outputs.then_some(outputs),
         create,

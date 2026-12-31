@@ -27,7 +27,7 @@ use crate::expand::awaited::{AllThere, SomeAwaited};
 use crate::expand::capture::Captured;
 use crate::expand::create::{settle_reclaimed, source_node, take_reclaimed};
 use crate::expand::emitting::{LastItem, giving_last_item};
-use crate::expand::keyed::typed;
+use crate::expand::keyed::{GivenKey, typed};
 use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
 
@@ -237,7 +237,7 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
         .and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
     let Some(reclaimed) = reclaimed else { return Err(given) };
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let (key, captures): (KeyValue, CapturedComparisonInputs) = key_found(given.options.keyed, given.site);
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = found_by_key(given.options.keyed).key(given.site);
     captures.release(node.as_node().identity().runtime());
     adopt_comparator(&node, given.options.equals);
     settle_reclaimed(&node, key);
@@ -245,9 +245,9 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
 }
 
 /// The key that found a node, and what its creation captured.
-fn key_found<Key: KeyOption>(keyed: Key, site: &'static Site) -> (KeyValue, CapturedComparisonInputs) {
+fn found_by_key<Key: KeyOption>(keyed: Key) -> GivenKey {
     let KeyGiven(keyed): KeyGiven = keyed.into_given().expect("lithia: a node reclaimed without a key");
-    keyed.key(site)
+    keyed
 }
 
 /// The node `reclaimed` by its key, given what its creation's block left (spec §10.1, Keyed nodes).
@@ -258,8 +258,10 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     loads: Vec<UnstartedLoad>,
 ) -> SourceHandle<K> {
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let (key, captures): (KeyValue, CapturedComparisonInputs) = key_found(given.options.keyed, given.site);
-    refresh_by_block(&node, own, loads, captures, given.options.equals, &given.outputs);
+    let keyed: GivenKey = found_by_key(given.options.keyed);
+    let unchanged: bool = keyed.unchanged;
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
+    refresh_by_block(&node, own, loads, captures, unchanged, given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))
 }

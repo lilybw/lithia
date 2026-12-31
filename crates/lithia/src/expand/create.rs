@@ -18,8 +18,8 @@ use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
 use crate::engine::graph::keyed::{
-    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, LastGiven, LastGivenValues, LoadGiven,
-    edges_of, is_duplicate, same_targets,
+    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, LastGiven, LastGivenValues, edges_of,
+    is_duplicate, same_targets,
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
@@ -90,7 +90,7 @@ pub(super) fn new_node<K, Chroma, Inputs, Outputs, Body, Key>(
     deps: &[NodeHandle],
     captured: &Captured,
     value: K,
-    mut code: Body::Code,
+    code: Body::Code,
     options: Options<K, Key>,
     outputs: OutputCells,
 ) -> TypedNodeRef<K>
@@ -140,7 +140,6 @@ where
     // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
     let pending: bool = code.begins_pending();
-    let loads_given: Vec<LoadGiven> = code.take_loads_given();
     let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, pending);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
@@ -188,7 +187,7 @@ where
     }
     .behind_a_handle();
     if !<Inputs as OptionalPart<InputEdges>>::is_present() {
-        note_first_given(&node, !pending && !starts_with_init, loads_given);
+        note_first_given(&node, pending, starts_with_init);
     }
     let erased: NodeRef = node.clone();
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
@@ -219,10 +218,11 @@ where
 
 /// Notes what the maker of a keyed source node gives it as it is made, which its next run's values are compared with
 /// (spec §10.1, Keyed nodes).
-fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, given_a_value: bool, loads: Vec<LoadGiven>) {
+fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, starts_with_init: bool) {
     let Some(keyed) = node.keyed() else { return };
     let own: LastGiven = match node.value().load() {
-        Some(value) if given_a_value => LastGiven::Value(Arc::new(value)),
+        _ if pending => LastGiven::Load,
+        Some(value) if !starts_with_init => LastGiven::Value(Arc::new(value)),
         _ => LastGiven::Nothing,
     };
     let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
@@ -230,9 +230,6 @@ fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, given_a_value: bool, l
     for (index, cell) in (0..).zip(node.as_node().outputs()) {
         let index: u32 = index;
         last_given.note(Some(index), cell.first_given());
-    }
-    for (output, made_of) in loads {
-        last_given.note(output, LastGiven::Load(made_of));
     }
 }
 

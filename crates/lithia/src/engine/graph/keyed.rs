@@ -129,8 +129,7 @@ pub trait KeyedChangeDetector {
     fn keep(&self) -> Option<StoredInput>;
 }
 
-/// The inputs a keyed node, or one of its loads, was last made of; a clone shares them, for a comparison with no lock
-/// held.
+/// The inputs a keyed node was last made of; a clone shares them, for a comparison with no lock held.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct CapturedComparisonInputs(Arc<Vec<Option<StoredInput>>>);
@@ -170,12 +169,9 @@ pub(crate) enum LastGiven {
     Nothing,
     /// A `Ref` of the value.
     Value(AnyValue),
-    /// A load, by what the expression that gave it is made of: no two loads can be compared.
-    Load(CapturedComparisonInputs),
+    /// A load: no two can be compared, so its block's captures stand for it.
+    Load,
 }
-
-/// A load that a maker gives, by the output it is for, none for the node's own value, and what it is made of.
-pub(crate) type LoadGiven = (Option<u32>, CapturedComparisonInputs);
 
 /// What a keyed source node's maker gave its own value last, then each output; empty for a node its body alone writes.
 #[derive(Default)]

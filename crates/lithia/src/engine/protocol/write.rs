@@ -98,7 +98,7 @@ impl<K: NodeValue> ValueLocation<K> {
             LastGiven::Value(last) => {
                 last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
             }
-            LastGiven::Nothing | LastGiven::Load(_) => false,
+            LastGiven::Nothing | LastGiven::Load => false,
         };
         let given: Option<LastGiven> = if is_the_same {
             drops::drop_owned(value, runtime);

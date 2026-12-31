@@ -1900,10 +1900,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_block_gives_a_node_anew_what_the_run_before_did_not",
     ),
     FaultInjectionTest(
-        "N140", "A load that a block gives again, made of the same, started again (spec §4.7)",
+        "N140", "A load that a block gives again, having captured the same, started again (spec §4.7)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "(LastGiven::Load(last), Some(made_of)) => last.same(made_of),",
-        "(LastGiven::Load(last), Some(made_of)) => last.same(made_of) && false,",
+        "partition(|load: &UnstartedLoad| unchanged && gave_a_load(load));",
+        "partition(|load: &UnstartedLoad| unchanged && gave_a_load(load) && false);",
         "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
     ),
     FaultInjectionTest(

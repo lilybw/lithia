@@ -56,26 +56,9 @@ pub(crate) struct CaptureAnalyzer {
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
     opaque: u32,
-    /// Depth of async blocks, each a body of its own that runs once it is polled.
-    async_blocks: u32,
-    /// Every name the code binds, in whichever scope.
-    pub(crate) bound: HashSet<String>,
-    /// The free names the code calls as functions, which are no captures.
-    pub(crate) called: HashSet<String>,
-    /// The names bound so that the code may change what they hold: `mut` and `ref mut`.
-    pub(crate) bound_mut: HashSet<String>,
-    /// The names whose value the code changes in place: assigned, borrowed `&mut`, or of a method called for what it does.
-    pub(crate) changed: HashSet<String>,
-    /// Those of them it changes through what they hold, as a guard's or a shared handle's, so what they were made from too.
-    changed_through: HashSet<String>,
-    /// The names that a method called with arguments, for what it returns, may change.
-    pub(crate) perhaps_changed: HashSet<String>,
-    /// The names each name was bound from, but for a copy of its own.
-    bound_from: HashMap<String, HashSet<String>>,
-    /// Whether what is read is a statement macro the analysis doesn't know, which may bind the names it is given.
-    in_unknown_statement: bool,
-    /// The captured names seen first in such a macro, so perhaps the code's own.
-    pub(crate) perhaps_bound: HashSet<String>,
+    /// Depth of what the code evaluating the expression leaves alone: async blocks, each run once it is polled, and
+    /// handles it only writes.
+    unevaluated: u32,
 }
 
 /// The uses of one captured name.
@@ -87,7 +70,7 @@ struct Uses {
     written: bool,
     /// Field paths used, each with whether a use of it may write.
     paths: Vec<(FieldPath, bool)>,
-    /// Used outside every async block, so by the code that evaluates the expression.
+    /// Used by the code that evaluates the expression, other than to write it.
     evaluated: bool,
 }
 
@@ -104,6 +87,9 @@ pub(crate) enum CaptureClass {
 
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
+
+/// Methods that only write a handle.
+const WRITE_METHODS: &[&str] = &["set", "try_set", "update", "try_update", "modify"];
 
 /// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
 /// write (spec §3.3).
@@ -131,13 +117,7 @@ impl CaptureAnalyzer {
         self.scopes.iter().any(|scope: &Bindings| scope.contains(name))
     }
 
-    /// The names bound so far in the outermost scope, which the statements after these see.
-    pub(crate) fn outermost(&self) -> HashSet<String> {
-        self.scopes.first().cloned().unwrap_or_default()
-    }
-
     pub(crate) fn bind(&mut self, name: &Ident) {
-        self.bound.insert(name.to_string());
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string());
         }
@@ -202,7 +182,7 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// The captured names, `self` included, that the code evaluating the expression uses itself.
+    /// The captured names, `self` included, whose value the code evaluating the expression may use.
     pub(crate) fn evaluated(&self) -> HashSet<String> {
         let used_there = self.uses.iter().filter(|(_, uses): &(&String, &Uses)| uses.evaluated);
         used_there.map(|(name, _): (&String, &Uses)| name.clone()).collect()
@@ -216,58 +196,10 @@ impl CaptureAnalyzer {
             return None;
         } else if self.seen.insert(name.clone()) {
             self.found.push(ident.clone());
-            if self.in_unknown_statement {
-                self.perhaps_bound.insert(name.clone());
-            }
-        }
-        if self.opaque > 0 {
-            self.changed.insert(name.clone());
-            self.changed_through.insert(name.clone());
         }
         let uses: &mut Uses = self.uses.entry(name).or_default();
-        uses.evaluated |= self.async_blocks == 0;
+        uses.evaluated |= self.unevaluated == 0;
         Some(uses)
-    }
-
-    /// Notes that the code changes what `place` is of.
-    fn change(&mut self, place: &Expr) {
-        self.changed.extend(names_of_place(place));
-        self.changed_through.extend(names_of_place(place));
-    }
-
-    /// Notes that the code assigns to `place`: a bare name holds another value then, and what it was made from is as it was.
-    fn assign(&mut self, place: &Expr) {
-        match CaptureAnalyzer::bare_name(place) {
-            Some(name) => {
-                self.changed.insert(name.to_string());
-            }
-            None => self.change(place),
-        }
-    }
-
-    /// Notes that `pat` binds its names from `value`.
-    fn bind_from(&mut self, pat: &Pat, value: &Expr) {
-        if is_a_copy_to_change(pat, value) {
-            return;
-        }
-        let from: HashSet<String> = names_in(value);
-        for name in pattern_names(pat) {
-            self.bound_from.entry(name.to_string()).or_default().extend(from.iter().cloned());
-        }
-    }
-
-    /// The names the code changes, and those that `whole`, which it is part of, bound what it changes through from.
-    pub(crate) fn changed_in(&self, whole: &CaptureAnalyzer) -> HashSet<String> {
-        let mut changed: HashSet<String> = self.changed.clone();
-        let mut left: Vec<&String> = self.changed_through.iter().collect();
-        let mut followed: HashSet<&String> = HashSet::new();
-        while let Some(name) = left.pop() {
-            if followed.insert(name) {
-                changed.insert(name.clone());
-                left.extend(whole.bound_from.get(name).into_iter().flatten());
-            }
-        }
-        changed
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -320,12 +252,8 @@ impl CaptureAnalyzer {
             }
             Expr::Call(call) => {
                 // A function called by its path is no capture.
-                match ungroup_all(&call.func) {
-                    Expr::Path(path) => {
-                        let called: Option<String> = single_name(path).map(ToString::to_string);
-                        self.called.extend(called.filter(|name: &String| !self.is_bound(name)));
-                    }
-                    _ => self.expr(&call.func),
+                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
+                    self.expr(&call.func);
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -333,31 +261,23 @@ impl CaptureAnalyzer {
             }
             Expr::MethodCall(call) => {
                 let method: String = call.method.to_string();
-                if method.ends_with("_mut") {
-                    self.change(&call.receiver);
-                } else if !call.args.is_empty() {
-                    self.perhaps_changed.extend(names_of_place(&call.receiver));
-                }
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
-                if let Expr::Field(field) = ungroup_all(&call.receiver)
-                    && matches!(&field.member, syn::Member::Named(member) if member == "node")
-                {
-                    if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
-                        self.read_expr(&field.base);
-                    } else {
-                        self.expr(&field.base);
+                let (handle, read_methods): (&Expr, &[&str]) = match ungroup_all(&call.receiver) {
+                    Expr::Field(field) if matches!(&field.member, syn::Member::Named(member) if member == "node") => {
+                        (&field.base, NODE_READS)
                     }
-                    for arg in &call.args {
-                        self.expr(arg);
-                    }
-                    return;
-                }
-                let reads: bool = call.args.is_empty() && READ_METHODS.contains(&method.as_str());
-                if reads {
-                    self.read_expr(&call.receiver);
+                    _ => (&call.receiver, READ_METHODS),
+                };
+                if call.args.is_empty() && read_methods.contains(&method.as_str()) {
+                    self.read_expr(handle);
                 } else {
-                    self.expr(&call.receiver);
+                    let only_writes: bool = WRITE_METHODS.contains(&method.as_str())
+                        && (CaptureAnalyzer::bare_name(handle).is_some()
+                            || CaptureAnalyzer::field_path(handle).is_some());
+                    self.unevaluated += u32::from(only_writes);
+                    self.expr(handle);
+                    self.unevaluated -= u32::from(only_writes);
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -377,16 +297,15 @@ impl CaptureAnalyzer {
             }
             Expr::Block(block) => self.block(&block.block),
             Expr::Async(block) => {
-                self.async_blocks += 1;
+                self.unevaluated += 1;
                 self.block(&block.block);
-                self.async_blocks -= 1;
+                self.unevaluated -= 1;
             }
             Expr::Unsafe(block) => self.block(&block.block),
             Expr::Const(block) => self.block(&block.block),
             Expr::TryBlock(block) => self.block(&block.block),
             Expr::Let(binding) => {
                 self.expr(&binding.expr);
-                self.bind_from(&binding.pat, &binding.expr);
                 self.pat(&binding.pat);
             }
             Expr::If(branch) => {
@@ -407,7 +326,6 @@ impl CaptureAnalyzer {
             Expr::ForLoop(lp) => {
                 self.expr(&lp.expr);
                 self.push();
-                self.bind_from(&lp.pat, &lp.expr);
                 self.pat(&lp.pat);
                 self.block(&lp.body);
                 self.pop();
@@ -417,7 +335,6 @@ impl CaptureAnalyzer {
                 self.expr(&matched.expr);
                 for arm in &matched.arms {
                     self.push();
-                    self.bind_from(&arm.pat, &matched.expr);
                     self.pat(&arm.pat);
                     self.expr(&arm.body);
                     self.pop();
@@ -433,14 +350,10 @@ impl CaptureAnalyzer {
                 }
             }
             Expr::Assign(assign) => {
-                self.assign(&assign.left);
                 self.expr(&assign.left);
                 self.expr(&assign.right);
             }
             Expr::Binary(binary) => {
-                if assigns(&binary.op) {
-                    self.assign(&binary.left);
-                }
                 self.expr(&binary.left);
                 self.expr(&binary.right);
             }
@@ -457,12 +370,7 @@ impl CaptureAnalyzer {
                     self.expr(end);
                 }
             }
-            Expr::Reference(reference) => {
-                if reference.mutability.is_some() {
-                    self.change(&reference.expr);
-                }
-                self.expr(&reference.expr);
-            }
+            Expr::Reference(reference) => self.expr(&reference.expr),
             Expr::RawAddr(raw) => self.expr(&raw.expr),
             Expr::Paren(paren) => self.expr(&paren.expr),
             Expr::Group(group) => self.expr(&group.expr),
@@ -531,25 +439,11 @@ impl CaptureAnalyzer {
                     if let Some((_, diverge)) = &init.diverge {
                         self.expr(diverge);
                     }
-                    self.bind_from(&local.pat, &init.expr);
                 }
                 self.pat(&local.pat);
             }
             Stmt::Item(_) => {}
-            Stmt::Expr(expr, _) => {
-                match expr {
-                    // Called for what it does, as `rows.clear();`.
-                    Expr::MethodCall(_) => self.change(expr),
-                    // The same, as `clear(&rows);`.
-                    Expr::Call(call) => call
-                        .args
-                        .iter()
-                        .filter(|arg: &&Expr| matches!(arg, Expr::Reference(_)))
-                        .for_each(|arg: &Expr| self.change(arg)),
-                    _ => {}
-                }
-                self.expr(expr);
-            }
+            Stmt::Expr(expr, _) => self.expr(expr),
             Stmt::Macro(mac) => self.mac(&mac.mac, true),
         }
     }
@@ -558,13 +452,6 @@ impl CaptureAnalyzer {
     pub(crate) fn pat(&mut self, pat: &Pat) {
         struct Guards<'a>(&'a mut CaptureAnalyzer);
         impl<'ast> Visit<'ast> for Guards<'_> {
-            fn visit_pat_ident(&mut self, bound: &'ast syn::PatIdent) {
-                if bound.mutability.is_some() {
-                    self.0.bound_mut.insert(bound.ident.to_string());
-                }
-                syn::visit::visit_pat_ident(self, bound);
-            }
-
             fn visit_pat_guard(&mut self, guarded: &'ast syn::PatGuard) {
                 self.visit_pat(&guarded.pat);
                 self.0.expr(&guarded.guard);
@@ -582,10 +469,7 @@ impl CaptureAnalyzer {
         if !statement {
             self.push();
         }
-        let outside: bool = self.in_unknown_statement;
-        self.in_unknown_statement |= statement && known(&mac.path).is_none() && !is_node_macro(&mac.path);
         self.mac_arguments(mac);
-        self.in_unknown_statement = outside;
         if !statement {
             self.pop();
         }
@@ -627,8 +511,6 @@ impl CaptureAnalyzer {
     fn format_mac(&mut self, mac: &Macro, at: usize) -> Option<ArgumentReading> {
         let args: Punctuated<Expr, Token![,]> = Punctuated::parse_terminated.parse2(mac.tokens.clone()).ok()?;
         let mut named: HashSet<String> = HashSet::new();
-        // What `write!` writes to.
-        args.iter().take(at).for_each(|arg: &Expr| self.change(arg));
         for arg in &args {
             if let Expr::Assign(assign) = arg
                 && let Expr::Path(path) = &*assign.left
@@ -776,66 +658,6 @@ impl CaptureAnalyzer {
     }
 }
 
-/// What `place` is of: the name it starts from, through fields, indices and calls, or each of a tuple's.
-fn names_of_place(place: &Expr) -> Vec<String> {
-    match ungroup_all(place) {
-        Expr::Path(path) => single_name(path).map(ToString::to_string).into_iter().collect(),
-        Expr::Field(field) => names_of_place(&field.base),
-        Expr::Index(index) => names_of_place(&index.expr),
-        Expr::MethodCall(call) => names_of_place(&call.receiver),
-        Expr::Paren(paren) => names_of_place(&paren.expr),
-        Expr::Reference(reference) => names_of_place(&reference.expr),
-        Expr::Unary(unary) => names_of_place(&unary.expr),
-        Expr::Tuple(places) => places.elems.iter().flat_map(names_of_place).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Every variable that `value` names, outside macros.
-fn names_in(value: &Expr) -> HashSet<String> {
-    struct Names(HashSet<String>);
-    impl<'ast> Visit<'ast> for Names {
-        fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
-            self.0.extend(single_name(path).map(ToString::to_string));
-        }
-    }
-    let mut names: Names = Names(HashSet::new());
-    names.visit_expr(value);
-    names.0
-}
-
-/// Whether `pat` binds a copy of what `value` names, to change that alone, as `let mut rows = rows.clone()` does. Without
-/// `mut` it may share what it is a clone of, as one of an `Arc` does.
-fn is_a_copy_to_change(pat: &Pat, value: &Expr) -> bool {
-    let bound: &Pat = match pat {
-        Pat::Type(typed) => &typed.pat,
-        _ => pat,
-    };
-    let copies = |method: &Ident| {
-        ["clone", "collect", "to_owned", "to_string", "to_vec"].iter().any(|name: &&str| method == name)
-    };
-    matches!(bound, Pat::Ident(name) if name.mutability.is_some())
-        && matches!(ungroup_all(value), Expr::MethodCall(call) if copies(&call.method))
-}
-
-/// Whether `op` assigns to its left side, as `+=` does.
-fn assigns(op: &syn::BinOp) -> bool {
-    use syn::BinOp;
-    matches!(
-        op,
-        BinOp::AddAssign(_)
-            | BinOp::SubAssign(_)
-            | BinOp::MulAssign(_)
-            | BinOp::DivAssign(_)
-            | BinOp::RemAssign(_)
-            | BinOp::BitXorAssign(_)
-            | BinOp::BitAndAssign(_)
-            | BinOp::BitOrAssign(_)
-            | BinOp::ShlAssign(_)
-            | BinOp::ShrAssign(_)
-    )
-}
-
 /// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a
 /// turbofish's, is none between them.
 fn argument_starts(tokens: &TokenStream) -> Vec<usize> {
@@ -950,6 +772,17 @@ mod tests {
     use syn::Expr;
 
     use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
+
+    #[test]
+    fn what_an_async_block_uses_and_what_is_only_written_is_not_evaluated() {
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        let block: &str =
+            "{ a.get(); n.set(1); s.n.node.update(f); load(async move { b.get(); a.get(); self.c.get() }) }";
+        captures.expr(&syn::parse_str(block).unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned()]));
+        captures.expr(&syn::parse_str("self.c.get()").unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned(), "self".to_owned()]));
+    }
 
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
@@ -1102,15 +935,6 @@ mod tests {
         assert_eq!(classes("my_macro!(a.get())"), vec![("a".into(), write)]);
         assert_eq!(classes("vec![a.get()]"), vec![("a".into(), read.clone())]);
         assert_eq!(classes("node!(|a| b.get())"), vec![("a".into(), read.clone()), ("b".into(), read)]);
-    }
-
-    #[test]
-    fn an_async_block_is_a_body_of_its_own() {
-        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
-        captures.expr(&syn::parse_str("{ a.get(); load(async move { b.get(); a.get(); self.c.get() }) }").unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned()]));
-        captures.expr(&syn::parse_str("self.c.get()").unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "self".to_owned()]));
     }
 
     #[test]

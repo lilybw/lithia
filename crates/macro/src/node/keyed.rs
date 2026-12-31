@@ -111,25 +111,12 @@ fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> Token
 }
 
 /// Binds what every capture of a keyed node, `self` included, is compared by, as `__lithia_inputs`; `evaluated` are
-/// those its maker's own code uses, where the node has no body (spec §4.7).
+/// those whose value its maker's own code uses, where the node has no body (spec §4.7).
 pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
-    detectors_beside(None, names, uses_self, evaluated)
-}
-
-/// `detectors`, after one for `first`, which counts by its value.
-fn detectors_beside(
-    first: Option<TokenStream>,
-    names: &[Ident],
-    uses_self: bool,
-    evaluated: &HashSet<String>,
-) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let captured = names.iter().map(|name: &Ident| (quote!(#name), evaluated.contains(&name.to_string())));
     let own: Option<(TokenStream, bool)> = uses_self.then(|| (quote!(self), evaluated.contains("self")));
-    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = first
-        .map(|first: TokenStream| (first, true))
-        .into_iter()
-        .chain(captured)
+    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = captured
         .chain(own)
         .enumerate()
         .map(|(index, (value, by_value)): (usize, (TokenStream, bool))| {
@@ -143,13 +130,6 @@ fn detectors_beside(
         let __lithia_inputs: #lithia::__private::CapturedComparisonInputs =
             #lithia::__private::CapturedComparisonInputs::of(&[#(&#refs),*]);
     }
-}
-
-/// What the load that the block's expression numbered `written` gives is compared by: which expression it is, and `names`
-/// as they are where this stands, a handle by the value it holds where it is `evaluated` (spec §4.7).
-pub(super) fn inputs_of(written: u32, names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
-    let compared_by: TokenStream = detectors_beside(Some(quote!(#written)), names, uses_self, evaluated);
-    quote!({ #compared_by __lithia_inputs })
 }
 
 /// Binds what a keyed source node made by each run of its maker takes: its key, its options, what `detectors` compare

@@ -4,9 +4,8 @@
 //! Keyed source nodes and nodes of fields as their maker runs again: what it gives is compared with what it gave last,
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
 use lithia::{DerivedHandle, Ref, SourceHandle, State, node};
 
@@ -234,588 +233,48 @@ async fn a_value_shown_until_a_load_is_there_is_not_given_again() {
     assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20], 2));
 }
 
-/// Each emit is compared for itself, as each field of a whole is: a write to one output stays where only what
-/// another's load is made from changed.
+/// A block's loads are made of what the block uses: as any of it has changed they all start again, and else none does. A
+/// field is a node of its own, and what the block only writes counts for nothing.
 #[lithia::test]
-async fn an_emits_load_is_compared_by_what_its_own_expression_is_made_of() {
+async fn as_what_a_block_uses_changes_each_of_its_loads_starts_again() {
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-        let short = node!(b: load(loads.clone(), *x.get()), c: load(loads.clone(), *y.get()), { key: 0u8 });
-        let explicit = node!(
+    let (z, attempts): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+    let [short, explicit]: [Arc<AtomicU32>; 2] = Default::default();
+    let started = || (short.load(Ordering::SeqCst), explicit.load(Ordering::SeqCst));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y, z| {
+        let _ = z.get();
+        let fields = node!(b: load(short.clone(), *x.get()), c: load(short.clone(), *y.get()), { key: 0u8 });
+        let outputs = node!(
             (b, c) {
-                emit { b: load(loads.clone(), *x.get()) };
-                emit { c: load(loads.clone(), *y.get()) };
+                attempts.update(|attempts: &u32| attempts + 1);
+                let id: u32 = *x.get();
+                emit { b: load(explicit.clone(), id) };
+                emit { c: load(explicit.clone(), *y.get()) };
+                load(explicit.clone(), 5)
             },
             { key: 0u8 }
         );
-        let returned = node!(
-            (b) {
-                emit { b: load(loads.clone(), *x.get()) };
-                load(loads.clone(), *y.get())
-            },
-            { key: 0u8 }
-        );
-        let left = node!(
-            (b) {
-                emit { b: load(loads.clone(), *x.get()) };
-                return load(loads.clone(), *y.get());
-            },
-            { key: 0u8 }
-        );
-        vec![
-            short.b.clone(),
-            explicit.b.clone(),
-            returned.b.clone(),
-            left.b.clone(),
-            short.c.clone(),
-            explicit.c.clone(),
-            returned.node.handle().clone(),
-            left.node.handle().clone(),
-        ]
+        vec![fields.b.clone(), fields.c.clone(), outputs.b.clone(), outputs.c.clone(), outputs.node.handle().clone()]
     });
     lithia::flush().await;
     let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10; 8], 8));
+    assert_eq!((held_by(&made).await, started()), (vec![10, 10, 10, 10, 50], (2, 3)));
+    z.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made).await, started()), (vec![10, 10, 10, 10, 50], (2, 3)), "neither uses `z`");
     for node in &made {
         node.set(99);
     }
     x.set(2);
     lithia::flush().await;
-    let expected: Vec<u32> = [[20; 4], [99; 4]].concat();
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (expected, 12), "only `x` changed");
-    assert_eq!(ids(&made_by(&maker)), ids(&made));
+    assert_eq!((held_by(&made).await, started()), (vec![20, 99, 20, 10, 50], (3, 6)), "both use `x`");
+    assert_eq!((ids(&made_by(&maker)), *attempts.get()), (ids(&made), 3));
 }
 
-/// A load is made of what its expression names, a local as what it was made from, a handle by the value it holds. What
-/// the block reads or writes beside it starts nothing again.
+/// In a loop the last emit is what the output was given, and an output whose branch isn't taken is given nothing: a write
+/// from outside stays.
 #[lithia::test]
-async fn what_a_block_does_beside_an_emit_starts_no_load_again() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let attempts: SourceHandle<u32> = node!(0);
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-        let store = node!(
-            (local, held) {
-                attempts.update(|attempts: &u32| attempts + 1);
-                let id: u32 = (*x.get() + *y.get() / 4) / 2;
-                emit { local: load(loads.clone(), id) };
-                emit { held: load(loads.clone(), *x.get()) };
-            },
-            { key: 0u8 }
-        );
-        vec![store.local.clone(), store.held.clone()]
-    });
-    lithia::flush().await;
-    let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![0, 10], 2));
-    y.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![0, 10], 3), "`id` is made from `y`");
-    x.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 20], 5));
-    x.set(3);
-    lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 30], 7), "`id` is made from `x`");
-    assert_eq!(*attempts.get(), 4);
-}
-
-/// A load that goes through the block's own locals starts again exactly when it does with their expressions written out.
-#[allow(clippy::needless_late_init, reason = "a local assigned after its `let` is one of the cases")]
-#[lithia::test]
-async fn a_local_counts_as_what_it_was_made_from() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    macro_rules! same_as_written_out {
-        ($case:literal, |$x:ident, $y:ident, $load:ident| $made:expr) => {{
-            let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (x.clone(), y.clone());
-            x.set(2);
-            y.set(1);
-            lithia::flush().await;
-            let started: Arc<AtomicU32> = loads.clone();
-            let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-                let ($x, $y): (u32, u32) = (*x.get(), *y.get());
-                let $load = |id: u32| load(started.clone(), id);
-                let store = $made;
-                vec![store.c.clone()]
-            });
-            lithia::flush().await;
-            let first: Vec<u32> = held_by(&made_by(&maker)).await;
-            assert_eq!(loads.load(Ordering::SeqCst), 1, "{}", $case);
-            y.set(2);
-            lithia::flush().await;
-            let beside: (Vec<u32>, u32) = (held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst));
-            assert_eq!(beside, (first.clone(), 1), "{}: only `y` changed", $case);
-            x.set(4);
-            lithia::flush().await;
-            let after: Vec<u32> = held_by(&made_by(&maker)).await;
-            assert!(after != first && loads.load(Ordering::SeqCst) == 2, "{}: {after:?} after `x` changed", $case);
-        }};
-    }
-    same_as_written_out!("written out", |x, y, load| node!(
-        (b, c) { emit { b: y }; emit { c: load(x / 2) }; }, { key: 0u8 }
-    ));
-    same_as_written_out!("a local", |x, y, load| node!(
-        (b, c) { let half = x / 2; emit { b: y }; emit { c: load(half) }; }, { key: 0u8 }
-    ));
-    same_as_written_out!("one local by another, beside one of `y`", |x, y, load| node!(
-        (b, c) {
-            let half = x / 2;
-            let other = y + 1;
-            let more = half + 1;
-            emit { b: other, c: load(more) };
-        },
-        { key: 0u8 }
-    ));
-    same_as_written_out!("a local of the same name", |x, y, load| node!(
-        (b, c) { emit { b: y }; let x = x / 2; emit { c: load(x) }; }, { key: 0u8 }
-    ));
-    same_as_written_out!("a list filled in a loop", |x, y, load| node!(
-        (b, c) {
-            emit { b: y };
-            let mut all = Vec::new();
-            for id in 0..x {
-                all.push(id);
-            }
-            emit { c: load(all.len() as u32) };
-        },
-        { key: 0u8 }
-    ));
-    same_as_written_out!("a local assigned later", |x, y, load| node!(
-        (b, c) {
-            emit { b: y };
-            let id;
-            if x > 2 {
-                id = 7;
-            } else {
-                id = 3;
-            }
-            emit { c: load(id) };
-        },
-        { key: 0u8 }
-    ));
-    same_as_written_out!("a local borrowed to be changed", |x, y, load| node!(
-        (b, c) {
-            emit { b: y };
-            let mut total = 0u32;
-            let into = &mut total;
-            *into += x;
-            emit { c: load(total) };
-        },
-        { key: 0u8 }
-    ));
-    same_as_written_out!("a pattern in the emit's own statement", |x, y, load| node!(
-        (b, c) {
-            emit { b: y };
-            for id in x..x + 1 {
-                emit { c: load(id) };
-            }
-        },
-        { key: 0u8 }
-    ));
-    same_as_written_out!("a closure of the block's own", |x, y, load| node!(
-        (b, c) { emit { b: y }; let half = || x / 2; emit { c: load(half()) }; }, { key: 0u8 }
-    ));
-    same_as_written_out!("a name from outside that the block changes", |x, y, load| {
-        let mut total: u32 = 0;
-        node!(
-            (b, c) {
-                emit { b: y };
-                total += x;
-                let half = total / 2;
-                emit { c: load(half) };
-            },
-            { key: 0u8 }
-        )
-    });
-    same_as_written_out!("a list from outside that the block changes", |x, y, load| {
-        let mut all: Vec<u32> = Vec::new();
-        node!(
-            (b, c) {
-                emit { b: y };
-                all.push(x);
-                let last = all[0];
-                emit { c: load(last) };
-            },
-            { key: 0u8 }
-        )
-    });
-    same_as_written_out!("an entry of a map from outside that an emit changes", |x, y, load| {
-        let mut all: BTreeMap<u32, u32> = BTreeMap::new();
-        node!(
-            (b, c) {
-                emit { b: y };
-                let entry = all.entry(1).or_insert(0);
-                emit { b: next(entry, x), c: load(*entry) };
-            },
-            { key: 0u8 }
-        )
-    });
-    // From here on no local stands between what the block changes and the load.
-    macro_rules! same_through_a_shared_handle {
-        ($case:literal, |$x:ident, $y:ident, $load:ident, $total:ident, $cell:ident| $made:expr) => {{
-            let (total, cell): (Arc<AtomicU32>, Arc<Mutex<u32>>) = Default::default();
-            same_as_written_out!($case, |$x, $y, $load| {
-                let ($total, $cell): (Arc<AtomicU32>, Arc<Mutex<u32>>) = (total.clone(), cell.clone());
-                $made
-            });
-        }};
-    }
-    same_through_a_shared_handle!("a counter that a statement stores", |x, y, load, total, _cell| node!(
-        (b, c) { emit { b: y }; total.store(x, Ordering::SeqCst); emit { c: load(total.load(Ordering::SeqCst)) }; },
-        { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("one stored through a clone", |x, y, load, total, _cell| node!(
-        (b, c) {
-            emit { b: y };
-            let shared = total.clone();
-            shared.store(x, Ordering::SeqCst);
-            emit { c: load(total.load(Ordering::SeqCst)) };
-        },
-        { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("one stored in the emit's own statement", |x, y, load, total, _cell| node!(
-        (b, c) {
-            emit { b: y };
-            {
-                total.store(x, Ordering::SeqCst);
-                emit { c: load(total.load(Ordering::SeqCst)) };
-            }
-        },
-        { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("one lent to a function", |x, y, load, total, _cell| node!(
-        (b, c) { emit { b: y }; store(&total, x); emit { c: load(total.load(Ordering::SeqCst)) }; }, { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("a mutex's value", |x, y, load, _total, cell| node!(
-        (b, c) { emit { b: y }; *cell.lock().unwrap() = x; emit { c: load(*cell.lock().unwrap()) }; }, { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("a guard in a block of its own", |x, y, load, _total, cell| node!(
-        (b, c) {
-            emit { b: y };
-            {
-                let mut held = cell.lock().unwrap();
-                *held = x;
-            }
-            emit { c: load(*cell.lock().unwrap()) };
-        },
-        { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("a guard let go of", |x, y, load, _total, cell| node!(
-        (b, c) {
-            emit { b: y };
-            let mut held = cell.lock().unwrap();
-            *held = x;
-            drop(held);
-            emit { c: load(*cell.lock().unwrap()) };
-        },
-        { key: 0u8 }
-    ));
-    same_through_a_shared_handle!("a guard that a pattern binds", |x, y, load, _total, cell| node!(
-        (b, c) {
-            emit { b: y };
-            if let Ok(mut held) = cell.lock() {
-                *held = x;
-            }
-            emit { c: load(*cell.lock().unwrap()) };
-        },
-        { key: 0u8 }
-    ));
-}
-
-/// Stores `value` in `total`.
-fn store(total: &AtomicU32, value: u32) {
-    total.store(value, Ordering::SeqCst);
-}
-
-/// A copy that the block changes is another value, so a load of what it was copied from is not made of what changes it.
-#[lithia::test]
-async fn a_copy_that_a_block_changes_starts_no_load_of_the_original_again() {
-    let page: SourceHandle<u32> = node!(1);
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let started: Arc<AtomicU32> = loads.clone();
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|page| {
-        let (base, page): (Vec<u32>, u32) = (vec![7], *page.get());
-        let store = node!(
-            (pages, first) {
-                let mut all = base.clone();
-                all.push(page);
-                emit { pages: all.len() as u32 + page, first: load(started.clone(), base[0]) };
-            },
-            { key: 0u8 }
-        );
-        vec![store.pages.clone(), store.first.clone()]
-    });
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, vec![3, 70]);
-    page.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![4, 70], 1));
-}
-
-/// A macro that the block defines may name anything, so a load beside it starts with each run of the block.
-#[lithia::test]
-async fn a_load_beside_a_macro_that_the_block_defines_always_starts_again() {
-    let x: SourceHandle<u32> = node!(1);
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
-        let now: u32 = *x.get();
-        let through_a_local = node!(
-            (c) {
-                let then = now;
-                macro_rules! shown { () => { then } }
-                emit { c: load(Arc::default(), shown!()) };
-            },
-            { key: 0u8 }
-        );
-        let directly = node!(
-            (c) {
-                macro_rules! shown { () => { now } }
-                emit { c: load(Arc::default(), shown!()) };
-            },
-            { key: 1u8 }
-        );
-        vec![through_a_local.c.clone(), directly.c.clone()]
-    });
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, vec![10, 10]);
-    x.set(2);
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, vec![20, 20]);
-}
-
-/// Where its requests go to, made outside the block that asks it.
-#[derive(Clone, Copy, PartialEq)]
-struct Client {
-    base: u32,
-}
-
-impl Client {
-    fn posts(&self, id: u32, page: u32) -> u32 {
-        self.base + id * 10 + page
-    }
-
-    fn user(&self, id: u32) -> u32 {
-        self.base + id
-    }
-}
-
-/// Adds `by` to `total` and returns it.
-fn next(total: &mut u32, by: u32) -> u32 {
-    *total += by;
-    *total
-}
-
-/// An emit only reads the locals it names, so a load beside it or after it is not made of what else it is given, in either
-/// order; one that changes a `mut` local, or a name from outside, counts for the loads after it.
-#[allow(clippy::needless_late_init, reason = "a local assigned after its `let` is one of the cases")]
-#[lithia::test]
-async fn an_emit_counts_for_another_load_only_where_it_changes_what_that_is_made_of() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    macro_rules! started_by_page {
-        ($case:literal, $user_too:literal, |$id:ident, $page:ident, $posts:ident, $user:ident| $made:expr) => {{
-            let started: [Arc<AtomicU32>; 2] = [Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0))];
-            let counted = |started: &[Arc<AtomicU32>; 2]| -> [u32; 2] {
-                [started[0].load(Ordering::SeqCst), started[1].load(Ordering::SeqCst)]
-            };
-            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (x.clone(), y.clone());
-            x.set(2);
-            y.set(1);
-            lithia::flush().await;
-            let of_maker: [Arc<AtomicU32>; 2] = started.clone();
-            let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-                let ($id, $page): (u32, u32) = (*x.get(), *y.get());
-                let $posts = |of: u32| load(of_maker[0].clone(), of);
-                let $user = |of: u32| load(of_maker[1].clone(), of);
-                let store = $made;
-                vec![store.posts.clone(), store.user.clone()]
-            });
-            lithia::flush().await;
-            let _first: Vec<u32> = held_by(&made_by(&maker)).await;
-            assert_eq!(counted(&started), [1, 1], "{}", $case);
-            y.set(2);
-            lithia::flush().await;
-            let _paged: Vec<u32> = held_by(&made_by(&maker)).await;
-            assert_eq!(counted(&started), [2, 1 + u32::from($user_too)], "{}: `page` changed", $case);
-            x.set(4);
-            lithia::flush().await;
-            let _other: Vec<u32> = held_by(&made_by(&maker)).await;
-            assert_eq!(counted(&started), [3, 2 + u32::from($user_too)], "{}: `id` changed", $case);
-        }};
-    }
-    started_by_page!("the page's first", false, |id, page, posts, user| node!(
-        (posts, user) { let id = id + 1; emit { posts: posts(id * 10 + page), user: user(id) }; }, { key: 0u8 }
-    ));
-    started_by_page!("the page's last", false, |id, page, posts, user| node!(
-        (posts, user) { let id = id + 1; emit { user: user(id), posts: posts(id * 10 + page) }; }, { key: 0u8 }
-    ));
-    started_by_page!("two emits", false, |id, page, posts, user| node!(
-        (posts, user) {
-            let id = id + 1;
-            emit { posts: posts(id * 10 + page) };
-            emit { user: user(id) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("a clone of it", false, |id, page, posts, user| node!(
-        (posts, user) {
-            let name = id.to_string();
-            emit { posts: posts(name.clone().len() as u32 * 10 + page), user: user(name.parse().unwrap_or(id)) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("a client from outside", false, |id, page, posts, user| {
-        let client: Client = Client { base: 100 };
-        node!(
-            (posts, user) {
-                let id = id + 1;
-                emit { posts: posts(client.posts(id, page)), user: user(client.user(id)) };
-            },
-            { key: 0u8 }
-        )
-    });
-    started_by_page!("a client of the block's own", false, |id, page, posts, user| node!(
-        (posts, user) {
-            let client = Client { base: id };
-            emit { posts: posts(client.posts(1, page)), user: user(client.user(1)) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("a `mut` local lent to the first", true, |id, page, posts, user| node!(
-        (posts, user) {
-            let mut total = id;
-            emit { posts: posts(next(&mut total, page)), user: user(total) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("one lent through another local", true, |id, page, posts, user| node!(
-        (posts, user) {
-            let mut total = id;
-            let into = &mut total;
-            emit { posts: posts(next(into, page)) };
-            emit { user: user(total) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("a name from outside that the first changes", true, |id, page, posts, user| {
-        let mut total: u32 = id;
-        node!(
-            (posts, user) {
-                let into = &mut total;
-                emit { posts: posts(next(into, page)), user: user(*into) };
-            },
-            { key: 0u8 }
-        )
-    });
-    started_by_page!("a local that the first assigns", true, |id, page, posts, user| node!(
-        (posts, user) {
-            let of;
-            emit { posts: posts({ of = id + page; of }), user: user(of) };
-        },
-        { key: 0u8 }
-    ));
-    started_by_page!("a cell that a statement sets", true, |id, page, posts, user| node!(
-        (posts, user) {
-            let cell = std::cell::Cell::new(id);
-            cell.set(id + page);
-            emit { posts: posts(id + page), user: user(cell.get()) };
-        },
-        { key: 0u8 }
-    ));
-}
-
-/// What the block returns is compared as its emits are, a local of its own as what it was made from.
-#[lithia::test]
-async fn a_returned_load_through_a_local_is_compared_by_what_the_local_was_made_from() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-        let (x, y): (u32, u32) = (*x.get(), *y.get());
-        let last = node!((b) { let id = x * 2; emit { b: y }; load(loads.clone(), id) }, { key: 0u8 });
-        let left = node!((b) { let id = x * 2; emit { b: y }; return load(loads.clone(), id); }, { key: 0u8 });
-        vec![last.node.handle().clone(), left.node.handle().clone()]
-    });
-    lithia::flush().await;
-    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![20; 2], 2));
-    y.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![20; 2], 2));
-    x.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![40; 2], 4));
-}
-
-/// A `key` asks nothing of the locals a load goes through: one may borrow, have its type inferred later, be assigned
-/// later, be no `Clone`, or be moved into the load (spec §4.7).
-#[lithia::test]
-async fn a_key_asks_nothing_of_the_blocks_own_locals() {
-    struct NoClone(u32);
-    async fn length(text: String) -> u32 {
-        text.len() as u32
-    }
-    async fn itself(value: u32) -> u32 {
-        value
-    }
-
-    let source: SourceHandle<u32> = node!(1);
-    let rows: Vec<(u32, String)> = vec![(1, "a".to_owned()), (2, "bc".to_owned())];
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|source| {
-        let _ = source.get();
-        let borrowed =
-            node!((c: u32) { let name: &str = &rows[1].1; emit { c: length(name.to_string()) }; }, { key: 0u8 });
-        let inferred = node!((c: u32) { let id = "7".parse().unwrap(); emit { c: itself(id) }; }, { key: 0u8 });
-        let assigned = node!((c: u32) { let id; emit { c: { id = 5; itself(id) } }; }, { key: 0u8 });
-        let changed = node!(
-            (c: u32) {
-                let mut count: u32 = 0;
-                let into: &mut u32 = &mut count;
-                emit { c: { *into += 1; itself(*into) } };
-            },
-            { key: 0u8 }
-        );
-        let formatted = node!(
-            (c: u32) {
-                let name: String = rows[1].1.clone();
-                emit { c: length(format!("{name:>2}")) };
-                drop(name);
-            },
-            { key: 0u8 }
-        );
-        let own_type = node!((c: u32) { let held = NoClone(4); emit { c: itself(held.0) }; }, { key: 0u8 });
-        let moved = node!((c: u32) { let all: Vec<u32> = vec![4]; emit { c: { let owned = all; itself(owned[0]) } }; }, { key: 0u8 });
-        let looped = node!(
-            (c: u32) {
-                let mut left: Vec<u32> = vec![3, 2, 1];
-                while let Some(id) = left.pop() {
-                    emit { c: itself(id) };
-                }
-            },
-            { key: 0u8 }
-        );
-        let each = node!((c: u32) { for row in rows.iter() { emit { c: itself(row.0) }; } }, { key: 0u8 });
-        vec![
-            borrowed.c.clone(),
-            inferred.c.clone(),
-            assigned.c.clone(),
-            changed.c.clone(),
-            formatted.c.clone(),
-            own_type.c.clone(),
-            moved.c.clone(),
-            looped.c.clone(),
-            each.c.clone(),
-        ]
-    });
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, [2, 7, 5, 1, 2, 4, 4, 3, 2]);
-    source.set(2);
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, [2, 7, 5, 1, 2, 4, 4, 3, 2]);
-}
-
-/// In a loop the last emit is what the output was given, and an output whose branch isn't taken is given nothing: its
-/// load goes on.
-#[lithia::test]
-async fn emits_in_a_loop_and_in_a_branch_are_compared_by_the_last_of_their_output() {
+async fn an_output_is_given_the_last_of_a_loop_and_nothing_where_its_branch_is_not_taken() {
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
     let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
@@ -835,148 +294,51 @@ async fn emits_in_a_loop_and_in_a_branch_are_compared_by_the_last_of_their_outpu
     lithia::flush().await;
     let made: Vec<SourceHandle<u32>> = made_by(&maker);
     assert_eq!(held_by(&made).await, [10, 70]);
-    let first: u32 = loads.load(Ordering::SeqCst);
     for node in &made {
         node.set(99);
     }
     y.set(2);
     lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![99, 99], first));
+    assert_eq!(held_by(&made).await, [10, 99]);
     x.set(2);
     lithia::flush().await;
     assert_eq!(held_by(&made).await, [20, 99]);
 }
 
-/// Two expressions give two loads, though both are made of the same.
+/// Loads under way go on as the maker runs again for what the block doesn't use, one that the code of another gave the node
+/// too, and what their code emits elsewhere lands.
 #[lithia::test]
-async fn a_load_of_another_expression_starts_though_it_is_made_of_the_same() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
-        let (first, _): (bool, u32) = (*x.get() == 1, *y.get());
-        let emitted = node!(
-            (out) {
-                if first {
-                    emit { out: load(loads.clone(), 7) };
-                } else {
-                    emit { out: load(loads.clone(), 8) };
-                }
-            },
-            { key: 0u8 }
-        );
-        let returned = node!(
-            (_beside: u32 { init: 0 }) {
-                if first {
-                    return load(loads.clone(), 5);
-                }
-                load(loads.clone(), 6)
-            },
-            { key: 1u8 }
-        );
-        vec![emitted.out.clone(), returned.node.handle().clone()]
-    });
-    lithia::flush().await;
-    assert_eq!(held_by(&made_by(&maker)).await, [70, 50]);
-    x.set(2);
-    lithia::flush().await;
-    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![80, 60], 4));
-    y.set(3);
-    lithia::flush().await;
-    assert_eq!(loads.load(Ordering::SeqCst), 4);
-}
-
-/// The node's own load goes on while an output's starts again, and lands.
-#[lithia::test]
-async fn a_load_under_way_goes_on_beside_one_that_starts_again() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+async fn loads_under_way_go_on_while_nothing_the_block_uses_changes() {
+    let y: SourceHandle<u32> = node!(1);
     let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
     let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|y| {
+        let _ = y.get();
         let store = node!(
-            (b, c) {
-                emit { b: load(Arc::default(), *x.get()) };
-                emit { c: gated(gate.clone(), loads.clone(), *y.get()) };
-                gated(gate.clone(), loads.clone(), *y.get())
-            },
-            { key: 0u8 }
-        );
-        vec![store.b.clone(), store.c.clone(), store.node.handle().clone()]
-    });
-    lithia::flush().await;
-    let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    lithia_test::until(|| *made[0].get() == 10).await;
-    x.set(2);
-    lithia_test::until(|| *made[0].get() == 20).await;
-    assert_eq!((*made[0].get(), *made[1].get(), *made[2].get()), (20, 0, 0));
-    gate.add_permits(4);
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20, 10, 10], 2));
-}
-
-/// A load that the code of another gave the node itself goes on while an output's starts again: the block gives the same
-/// value as before, which leaves the node as it is.
-#[lithia::test]
-async fn a_load_that_another_loads_code_gave_the_node_goes_on() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
-    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
-        let id: u32 = *y.get();
-        let (gate, loads): (Arc<tokio::sync::Semaphore>, Arc<AtomicU32>) = (gate.clone(), loads.clone());
-        let store = node!(
-            (b, c) {
-                emit { b: load(Arc::default(), *x.get()) };
+            (c, d: u32, e: u32) {
+                let (gate, loads): (Arc<tokio::sync::Semaphore>, Arc<AtomicU32>) = (gate.clone(), loads.clone());
                 emit {
                     c: async move {
-                        emit { node: gated(gate, loads, id) };
-                        id
+                        emit { node: gated(gate.clone(), loads.clone(), 3) };
+                        let loaded: u32 = gated(gate, loads, 1).await;
+                        emit { d: loaded + 1 };
+                        emit { e: async move { loaded + 2 } };
+                        loaded
                     }
                 };
                 5
             },
             { key: 0u8 }
         );
-        vec![store.b.clone(), store.c.clone(), store.node.handle().clone()]
+        vec![store.c.clone(), store.d.clone(), store.e.clone(), store.node.handle().clone()]
     });
     lithia::flush().await;
     let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    lithia_test::until(|| loads.load(Ordering::SeqCst) == 1 && *made[1].get() == 1).await;
-    x.set(2);
-    lithia_test::until(|| *made[0].get() == 20).await;
-    assert_eq!(*made[2].get(), 5);
-    gate.add_permits(4);
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20, 1, 10], 1));
-}
-
-/// What the code of a load emits to another output lands though the load beside it has started again meanwhile.
-#[lithia::test]
-async fn the_code_of_a_load_that_goes_on_still_emits_elsewhere() {
-    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
-    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
-    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
-        let id: u32 = *y.get();
-        let gate: Arc<tokio::sync::Semaphore> = gate.clone();
-        let store = node!(
-            (b, c, d: u32, e: u32) {
-                emit { b: load(Arc::default(), *x.get()) };
-                emit {
-                    c: async move {
-                        let loaded: u32 = gated(gate, Arc::default(), id).await;
-                        emit { d: loaded + 1 };
-                        emit { e: async move { loaded + 2 } };
-                        loaded
-                    }
-                };
-            },
-            { key: 0u8 }
-        );
-        vec![store.b.clone(), store.c.clone(), store.d.clone(), store.e.clone()]
-    });
+    lithia_test::until(|| loads.load(Ordering::SeqCst) == 2).await;
+    y.set(2);
     lithia::flush().await;
-    let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    x.set(2);
-    lithia_test::until(|| *made[0].get() == 20).await;
     gate.add_permits(4);
-    assert_eq!(held_by(&made).await, [20, 10, 11, 12]);
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 11, 12, 30], 2));
 }
 
 /// A load ended by a block that gave the node nothing isn't one that goes on: given again, it starts again.

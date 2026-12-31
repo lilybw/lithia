@@ -13,7 +13,6 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
-use crate::engine::graph::keyed::CapturedComparisonInputs;
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -72,8 +71,6 @@ struct DirectedEmits {
     run: RunOfBody,
     target: EmitTarget,
     closures: u32,
-    /// What the expression the body returns last evaluated is made of, for the load it may give (spec §4.7).
-    returned_made_of: Option<CapturedComparisonInputs>,
     polled: PolledEmits,
 }
 
@@ -134,8 +131,7 @@ impl EmitCollector {
 
     fn enter(run: RunOfBody, target: EmitTarget) -> EmitCollector {
         let closures: u32 = crate::engine::context::closure_depth();
-        let entered: DirectedEmits =
-            DirectedEmits { run, target, closures, returned_made_of: None, polled: PolledEmits::default() };
+        let entered: DirectedEmits = DirectedEmits { run, target, closures, polled: PolledEmits::default() };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         EmitCollector(PhantomData)
     }
@@ -161,19 +157,6 @@ pub fn run_of_this_body() -> RunOfBody {
         Some(run) => run,
         None => unreachable!("lithia: a body that emits is polled with its emits directed"),
     }
-}
-
-/// Notes that what the body called here is about to return is `made_of` these inputs (spec §4.7).
-#[doc(hidden)]
-pub fn returned_value_made_of(made_of: CapturedComparisonInputs) {
-    let before: Option<CapturedComparisonInputs> =
-        with_innermost(|body: &mut DirectedEmits| body.returned_made_of.replace(made_of)).flatten();
-    drop(before);
-}
-
-/// What `returned_value_made_of` noted last for the body called here, if it did.
-pub(crate) fn take_returned_made_of() -> Option<CapturedComparisonInputs> {
-    with_innermost(|body: &mut DirectedEmits| body.returned_made_of.take()).flatten()
 }
 
 /// Where the emits of the run `written_in` go; panics unless it is polled here, outside every closure that may not write.
@@ -256,15 +239,10 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
     }
 }
 
-/// Hands `value`, `made_of` what a keyed node compares it by, to the output at `output`, or to the own value, of the run
-/// `written_in`: it drops what the node awaited there, but for the load whose code hands it over (spec §3.6, §4.7).
+/// Hands `value` to the output at `output`, or to the own value, of the run `written_in`: it drops what the node
+/// awaited there, but for the load whose code hands it over (spec §3.6).
 #[track_caller]
-pub(crate) fn hand(
-    written_in: RunOfBody,
-    output: Option<u32>,
-    value: ValueOnceThere,
-    made_of: Option<CapturedComparisonInputs>,
-) {
+pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
     let target: EmitTarget = directed(written_in);
     let load: Arc<Load> = match &target {
         EmitTarget::Run { load: Some(by), .. } => Load::handed_over_by(by, output),
@@ -300,7 +278,7 @@ pub(crate) fn hand(
     if let Some(dropped) = awaited {
         dropped.wake();
         with_innermost(|body: &mut DirectedEmits| {
-            body.polled.loads.push(UnstartedLoad { load, written_in, value, made_of });
+            body.polled.loads.push(UnstartedLoad { load, written_in, value });
         });
     }
 }

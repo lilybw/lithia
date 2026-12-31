@@ -10,7 +10,6 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::engine::graph::keyed::CapturedComparisonInputs;
 use crate::engine::graph::load::once_there;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
@@ -151,8 +150,8 @@ impl<V, Written, Held> EmittedViaValue for EmittedCandidate<'_, V, Written, Held
 pub trait EmittedValue {
     /// Whether it is awaited.
     type Chroma: EmitChroma;
-    /// Emits it for the run `written_in`: writes it, or hands it over, `made_of` what a keyed node compares it by.
-    fn emit(self, written_in: RunOfBody, made_of: Option<CapturedComparisonInputs>);
+    /// Emits it for the run `written_in`: writes it, or hands it over.
+    fn emit(self, written_in: RunOfBody);
 }
 
 /// A value that is there.
@@ -167,7 +166,7 @@ impl EmittedValue for ValueThere {
     type Chroma = AllThere;
 
     #[track_caller]
-    fn emit(self, written_in: RunOfBody, _: Option<CapturedComparisonInputs>) {
+    fn emit(self, written_in: RunOfBody) {
         let ValueThere(Emitted(output, value)): ValueThere = self;
         run_emits::emit(written_in, output, value);
     }
@@ -177,9 +176,9 @@ impl<F: Future<Output: NodeValue> + Send + 'static> EmittedValue for ValueAwaite
     type Chroma = SomeAwaited;
 
     #[track_caller]
-    fn emit(self, written_in: RunOfBody, made_of: Option<CapturedComparisonInputs>) {
+    fn emit(self, written_in: RunOfBody) {
         let ValueAwaited(future, out): ValueAwaited<F> = self;
-        run_emits::hand(written_in, out.index(), once_there(future), made_of);
+        run_emits::hand(written_in, out.index(), once_there(future));
     }
 }
 
@@ -243,16 +242,7 @@ impl EmitsAwaitedCall {
 #[track_caller]
 #[inline]
 pub fn emit_value<V: EmittedValue>(written_in: RunOfBody, value: V) {
-    value.emit(written_in, None);
-}
-
-/// `emit_value`, in a block that runs each time its keyed node's maker does: a load goes on where the expression that
-/// gives it is `made_of` what it was before (spec §4.7).
-#[doc(hidden)]
-#[track_caller]
-#[inline]
-pub fn emit_value_made_of<V: EmittedValue>(written_in: RunOfBody, value: V, made_of: CapturedComparisonInputs) {
-    value.emit(written_in, Some(made_of));
+    value.emit(written_in);
 }
 
 /// Whether one emit of a body hands its value over, which the value says as the body is read.
@@ -406,7 +396,7 @@ where
 {
     let returned: F::IntoFuture = returned.into_future();
     let value = async move { end.last_item(returned.await).map(|last: K| Arc::new(last) as AnyValue) };
-    run_emits::hand(run_of_this_body(), None, Box::pin(value), run_emits::take_returned_made_of());
+    run_emits::hand(run_of_this_body(), None, Box::pin(value));
     None
 }
 
