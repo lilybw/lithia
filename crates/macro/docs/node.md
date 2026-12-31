@@ -191,9 +191,10 @@ let table = node!(|user, name| {
   done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
   from outside wrote stays, and another is written, as is one after a run that gave none.
 - A load cannot be compared: `node!(fetch(*user.get()), { key: 0 })` loads again if anything its expression uses changed,
-  and each load of a block if anything the block uses did, the values of the nodes in it included. A node only passed on,
-  `poll(user)`, counts as read, one only written, `saved.set(true)`, does not. What a `macro_rules!` of the block names
-  isn't seen: a load through it starts again only as what the block names itself changes.
+  and each load of a block if anything the block uses did, the values of the nodes in it included; what a `set` wrote to
+  its node is then replaced. A node only passed on, `poll(user)`, counts as read, as does `n.update(…)`, which hands the
+  value on; one only written, `saved.set(true)`, does not. What a `macro_rules!` of the block names isn't seen: a load
+  through it starts again only as what the block names itself changes.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
 - What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind an

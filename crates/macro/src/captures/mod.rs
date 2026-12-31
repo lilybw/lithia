@@ -88,8 +88,8 @@ pub(crate) enum CaptureClass {
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
 
-/// Methods that only write a handle.
-const WRITE_METHODS: &[&str] = &["set", "try_set", "update", "try_update", "modify"];
+/// Methods that only write a handle; `update` and `modify` hand its value on, which is a read.
+const WRITE_METHODS: &[&str] = &["set", "try_set"];
 
 /// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
 /// write (spec §3.3).
@@ -774,8 +774,7 @@ mod tests {
     #[test]
     fn what_an_async_block_uses_and_what_is_only_written_is_not_evaluated() {
         let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
-        let block: &str =
-            "{ a.get(); n.set(1); s.n.node.update(f); load(async move { b.get(); a.get(); self.c.get() }) }";
+        let block: &str = "{ a.get(); n.set(1); s.n.node.set(f); load(async move { b.get(); a.get(); self.c.get() }) }";
         captures.expr(&syn::parse_str(block).unwrap());
         assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned()]));
         captures.expr(&syn::parse_str("self.c.get()").unwrap());
