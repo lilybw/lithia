@@ -1888,13 +1888,12 @@ Unlike in MV-RP, concurrent outside batches are not ordered as if they ran one a
 
 ## 12. Diagnostics
 
-Every node carries its `Site` (4.3): file, line, column, module, function and the macro's tokens as written, and its name and node path. Every event below includes the site of the node concerned, except a panicking drop, whose node may be gone, a panicking deferred function, and an operation's falls and a trial, which belong to no one node; ghost panics include it in their message. Events are emitted outside every scheduling lock (11.4, step 1). A subscriber that panics is caught where the event is emitted, so it cannot interrupt the protocol; that event is lost.
+Every node carries its `Site` (4.3): file, line, column, module, function and the macro's tokens as written, and its name and node path. Every event below includes the site of the node concerned, except a panicking drop, whose node may be gone, a panicking deferred function, and an operation's rises, which belong to no one node; ghost panics include it in their message. Events are emitted outside every scheduling lock (11.4, step 1). A subscriber that panics is caught where the event is emitted, so it cannot interrupt the protocol; that event is lost.
 
 | Event | `tracing` level | Also includes |
 | --- | --- | --- |
 | Run panicked (body or async source block) | warn | panic message |
 | Node reran faster than the configured rate | warn | observed rate and threshold |
-| First run: a node freed before its first run got under way, meaning finished, emitted in a poll that suspended, or was polled a second time | warn | that nothing outside lithia held it or its parents |
 | Growth: support holds 1 000, 10 000, … nodes created at one site | warn | the count, and `.scoped()` or `dispose` as the fix |
 | Unread memo: a memo support keeps running though nothing reads it | warn | `.scoped()` or `dispose` as the fix |
 | A cycle cut a writer that holds a value | warn | the writer's site and the written node's, at the head of the chain; for a cut decided as a node is seeded (a creation, a reflow, a rerun), the seeded node |
@@ -1907,10 +1906,8 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | Ghost read under `disposed: MASK` or `PEND` | debug | the `disposed` value |
 | A cycle cut an effect | debug | the writer's site and the written node's, as above; the effect reruns once the propagation window settles (7.4) |
 | Run superseded or aborted | trace | run counter |
-| An operation that counted falls or rises | trace | falls, candidates, rises, the nodes their walks visited and the most one visited (10.1) |
-| A trial | trace | candidates, nodes claimed, nodes let go of, and whether an older trial stopped it (10.1) |
-
-First run. Only a top-level node with a body, or a node created under a creator that is gone, can warn: an async source block nothing holds, or an effect whose parents nobody holds (Cases AN, AU). It does not warn when it is freed through its own disposal, an ancestor's disposal that freed it, or its creator's disposal (Case AR). Nodes created by runs never warn, since their generation holds them until their creator's next run is decided, so the check needs no knowledge of value drops. Outside lithia tasks, how far a first run got depends on timing, and the warning reports when it had not.
+| A node that could no longer change neither emitted nor ended within ten seconds, and was stopped | warn | the site (10.1) |
+| An operation that counted rises | trace | rises, the nodes their walks visited and the most one visited (10.1) |
 
 Growth. Each site counts the nodes support holds, and warns when the count reaches 1 000, then 10 000, and so on; a let-go lowers it. It names the site of a per-request memo or a per-connection effect that was meant to stop, and of a node that holds itself (10.1).
 
@@ -1926,7 +1923,7 @@ Case A is the agreed acceptance case. Cases B to CV pin down the rules above, an
 
 Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation` named for its letter and subject; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
 
-All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Case AG is a plain `#[test]`, `case_ai_under_a_plain_tokio_runtime`, `case_an_an_aborted_async_block_warns` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Cases AG and CP are plain `#[test]`s, `case_ai_under_a_plain_tokio_runtime` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | File |
 | --- | --- | --- |
@@ -1950,7 +1947,7 @@ All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | R | An equal parent stops propagation | `r_equal_parent_stops_propagation.rs` |
 | S | A loop through node creation is cut | `s_loop_through_creation.rs` |
 | T | A refused writer releases its children, and reruns once its propagation window settles | `t_cut_writer_releases_children.rs` |
-| U | A loader feeds its creator | `u_loader_feeds_its_creator.rs` |
+| U | A loader feeds its creator, through a source that is `.scoped()` | `u_loader_feeds_its_creator.rs` |
 | V | Reflow reruns children on an equal value | `v_reflow.rs` |
 | W | Reflow from a node's own body | `w_reflow_from_own_body.rs` |
 | X | Defer feeds a value back on purpose | `x_defer_feeds_back.rs` |
@@ -1969,17 +1966,17 @@ All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | AK | A reader keeps nothing alive | `ak_reader_keeps_nothing_alive.rs` |
 | AL | A body rebuilds its children on every run | `al_body_rebuilds_children.rs` |
 | AM | A child stored in another node's value outlives its creator's rerun | `am_stored_child_outlives_rerun.rs` |
-| AN | An async source block lives by its handles | `an_async_block_lives_by_handles.rs` |
+| AN | An async source block runs to its end, whoever holds it | `an_async_block_lives_by_handles.rs` |
 | AO | An idle child on its creator's parent runs exactly once per change | `ao_idle_old_child_never_reruns.rs` |
 | AP | Captures through a `Vec`, `self` and a generic helper are internal handles | `ap_captures_are_internal_handles.rs` |
 | AQ | A write that supersedes an async block releases what the block created | `aq_superseding_write_releases_creations.rs` |
 | AR | A node disposed while its body runs | `ar_creations_under_disposed_body.rs` |
-| AS | A two-way binding of `move` bodies lives while an anchor reaches it | `as_move_bodies_take_internal_handles.rs` |
+| AS | A two-way binding of `move` bodies holds itself until one of its nodes is disposed of | `as_move_bodies_take_internal_handles.rs` |
 | AT | Per-request memos | `at_per_request_memos.rs` |
-| AU | An effect whose parents nobody holds is freed before its first run, with the warning | `au_effect_on_nothing_held_never_runs.rs` |
+| AU | An effect whose parents nobody holds runs once, on their last value, and is culled | `au_effect_on_nothing_held_never_runs.rs` |
 | AV | Support returns through a handle a body sends out, and passes through a node let go of | `av_support_returns_through_sent_handle.rs` |
 | AW | Self-support | `aw_self_support.rs` |
-| AX | A creator and a child that may write the creator's parent are freed together | `ax_child_writing_creators_parent.rs` |
+| AX | A creator and a child that may write the creator's parent live on together | `ax_child_writing_creators_parent.rs` |
 | AY | Field paths classify the handles of a value captured whole | `ay_field_paths.rs` |
 | AZ | An `Accessor` to a plain source node anchors nothing | `az_escaping_accessor_anchors_nothing.rs` |
 | BA | A scoped child kept by its run's value lives exactly as long as that value | `ba_scoped_child_lives_with_value.rs` |
@@ -1996,7 +1993,7 @@ All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `bl_captures_by_reference.rs` |
 | BM | An option's value may be any expression of its type | `bm_computed_option_values.rs` |
 | BN | A reclaim needs the same policies, and takes the creation's comparator | `bn_reclaim_shape_and_comparator.rs` |
-| BO | A new child of a ghost behaves as a surviving child; with only ghosts for parents, it is one | `bo_new_children_of_ghosts.rs` |
+| BO | A new child of a ghost runs on what the ghost shows; with only ghosts for parents, it is a constant after that | `bo_new_children_of_ghosts.rs` |
 | BP | A handle a `move` block moves out counts once the block has ended | `bp_handle_moved_out_of_block.rs` |
 | BQ | An anchor's return holds again what support let go of | `bq_anchor_returns.rs` |
 | BR | A creator decides its children before they run | `br_creator_order.rs` |
