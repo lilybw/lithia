@@ -23,7 +23,7 @@ let page = node!(|id| (status) { emit { node: load(*id.get()), status: 200 } });
 ```
 
 The rest is short for one of them: `node!(5)` for `node!({ emit { node: 5 } })`, a body that ends in a value for one
-that ends in `emit { node: value }`, and fields, `node!(x: 2, y: 3)`, for `node!((x, y) { emit { x: 2, y: 3 } })`.
+that ends in `emit { node: value }`, and fields, `node!(x: 2, y: 3)`, for a node each, `node!(2)` and `node!(3)`, held together.
 
 # Source nodes
 
@@ -138,7 +138,7 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
   what one `emit` writes together. An output not emitted keeps its value, and one never written yet is `Pending`.
 - A future for an output, `emit { a: load(1) }`, is awaited by that output alone, and goes on when the body ends or runs
   again, until the output is written again.
-- What a body's run does is its own node's: where it waits or panics, its outputs and fields stay as they are. Only one
+- What a body's run does is its own node's: where it waits or panics, its outputs and fields stay as they are. Only an output
   whose own `resilience` is `NONE` or `PARTIAL` fails with it, for as long as its host-node is failed.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
@@ -146,7 +146,8 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 - A field's own options follow its value with no comma, `offset: 0 { no_equals }`, or stand in a `node!` that is its
   value; they are those its value takes alone in `node!`. So a struct literal that is a field's value is written in
   parentheses, and takes options after them, `at: (Point { x: 1, y: 2 }) { no_equals }`.
-- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Every
+- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Without
+  a type, it is inferred from its emits, `init` or `equals`, and refused where none says it. Every
   handle reserves `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
@@ -221,8 +222,7 @@ let table = node!(|user, name| {
   done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
   from outside wrote stays, and another is written, as is one after a run that gave none.
 - A load cannot be compared: `node!(fetch(*user.get()), { key: 0 })` loads again if what its expression uses changed,
-  the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read, as does `n.update(…)`,
-  which hands the value on; one only written, `saved.set(true)`, does not.
+  or what that was made from, the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
 - What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind
