@@ -127,11 +127,11 @@ fn kept_here<T: Default>(of: impl FnOnce(&LostParents) -> T) -> T {
 
 /// Has `reader` keep `item`, of a parent about to be disposed of, which it is at work for until it ran on that. Before the
 /// disposal, so that no read in between fails.
-pub(crate) fn expect(reader: &NodeRef, item: &Arc<LastItem>) {
+pub(crate) fn expect(reader: &NodeRef, item: Option<&Arc<LastItem>>) {
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     if !reader.runs_no_more() {
         let lost: &mut LostParents = sched.body_run_state().lost_parents.get_or_insert_default();
-        lost.last_items.push((item.clone(), Stamp::MAX));
+        lost.last_items.extend(item.map(|item: &Arc<LastItem>| (item.clone(), Stamp::MAX)));
         lost.undelivered += 1;
     }
 }

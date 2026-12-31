@@ -43,7 +43,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
             Closing::Closed(closed) => break closed,
             Closing::Read(readers) => {
                 for reader in readers {
-                    last_item::expect(&reader, &item);
+                    last_item::expect(&reader, Some(&item));
                     children.insert(reader.identity().id, reader);
                 }
             }
@@ -75,6 +75,13 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     drop(kept);
     match output {
         None => {
+            // Its living outputs go on without it: what it emitted last may have been under way to their readers.
+            let readers: Vec<NodeRef> = host.scheduling().lock().children().into_vec();
+            for reader in readers {
+                last_item::expect(&reader, None);
+                let newest: Stamp = last_item::newest_change_from(reader.as_node(), host);
+                lost.push((reader, newest));
+            }
             // A ghost supports nothing: its targets, creations and the children of its own value lose its edges.
             support::counts::settle_later(host.clone());
             host.wake_state_streams();
