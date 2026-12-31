@@ -85,7 +85,7 @@ pub enum HandleComparison {
     ByHeldValue,
 }
 
-/// A captured value borrowed for change detection. `(&&&&DetectTarget(&row, ByNode)).__lithia_probe()`
+/// A captured value borrowed for change detection. `(&&&&&DetectTarget(&row, ByNode)).__lithia_probe()`
 #[doc(hidden)]
 pub struct DetectTarget<'a, T: ?Sized>(pub &'a T, pub HandleComparison);
 
@@ -96,10 +96,6 @@ pub struct HandleDetector {
     node: NodeId,
     held: Option<HeldStamp>,
 }
-
-/// A value compares with `PartialEq`.
-#[doc(hidden)]
-pub struct EqDetector<'a, T>(&'a T);
 
 /// An `Arc` without `PartialEq` compares by pointer.
 #[doc(hidden)]
@@ -118,9 +114,10 @@ impl KeyedChangeDetector for HandleDetector {
     }
 }
 
-impl<T: PartialEq + Clone + Send + Sync + 'static> KeyedChangeDetector for EqDetector<'_, T> {
+/// A value compares with `PartialEq`, borrowed text or a slice as the `String` or `Vec` made of it.
+impl<B: ToOwned<Owned: PartialEq + Send + Sync + 'static> + ?Sized> KeyedChangeDetector for &B {
     fn keep(&self) -> Option<StoredInput> {
-        Some(Box::new(self.0.clone()))
+        Some(Box::new((*self).to_owned()))
     }
 }
 
@@ -151,7 +148,7 @@ pub trait DetectViaHandle {
     fn __lithia_probe(&self) -> HandleDetector;
 }
 
-impl<T: Identified> DetectViaHandle for &&&DetectTarget<'_, T> {
+impl<T: Identified> DetectViaHandle for &&&&DetectTarget<'_, T> {
     fn __lithia_probe(&self) -> HandleDetector {
         let held: Option<HeldStamp> = match self.1 {
             HandleComparison::ByNode => None,
@@ -161,19 +158,33 @@ impl<T: Identified> DetectViaHandle for &&&DetectTarget<'_, T> {
     }
 }
 
-/// Second choice: a value with `PartialEq`.
+/// Second choice: a reference, as to text or a slice, by what it borrows.
 #[doc(hidden)]
-pub trait DetectViaEq<'a, T> {
-    fn __lithia_probe(&self) -> EqDetector<'a, T>;
+pub trait DetectViaBorrowed<'a, B: ?Sized> {
+    fn __lithia_probe(&self) -> &'a B;
 }
 
-impl<'a, T: PartialEq + Clone + Send + Sync + 'static> DetectViaEq<'a, T> for &&DetectTarget<'a, T> {
-    fn __lithia_probe(&self) -> EqDetector<'a, T> {
-        EqDetector(self.0)
+impl<'a, B: ToOwned<Owned: PartialEq + Send + Sync + 'static> + ?Sized> DetectViaBorrowed<'a, B>
+    for &&&DetectTarget<'_, &'a B>
+{
+    fn __lithia_probe(&self) -> &'a B {
+        self.0
     }
 }
 
-/// Third choice: an `Arc`, by pointer.
+/// Third choice: a value with `PartialEq`.
+#[doc(hidden)]
+pub trait DetectViaEq<'a, T> {
+    fn __lithia_probe(&self) -> &'a T;
+}
+
+impl<'a, T: PartialEq + Clone + Send + Sync + 'static> DetectViaEq<'a, T> for &&DetectTarget<'a, T> {
+    fn __lithia_probe(&self) -> &'a T {
+        self.0
+    }
+}
+
+/// Fourth choice: an `Arc`, by pointer.
 #[doc(hidden)]
 pub trait DetectViaArc<'a, T: ?Sized> {
     fn __lithia_probe(&self) -> ArcDetector<'a, T>;

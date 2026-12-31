@@ -100,7 +100,7 @@ pub(super) fn detectors(compared: &[(FieldPath, bool)], in_the_call: bool) -> To
         let detectors = (1..=path.len()).rev().map(|length: usize| {
             let value: &[Ident] = &path[..length];
             quote! {
-                &(&&&&#lithia::__private::DetectTarget(
+                &(&&&&&#lithia::__private::DetectTarget(
                     #(#value).*.__lithia_capture_ref(), #lithia::__private::HandleComparison::#handles,
                 )).__lithia_probe()
             }
@@ -111,8 +111,8 @@ pub(super) fn detectors(compared: &[(FieldPath, bool)], in_the_call: bool) -> To
         let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = {
             #[allow(unused_imports)]
             use #lithia::__private::{
-                MethodResolutionCapture as _, DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _,
-                DetectViaOpaque as _,
+                MethodResolutionCapture as _, DetectViaArc as _, DetectViaBorrowed as _, DetectViaEq as _,
+                DetectViaHandle as _, DetectViaOpaque as _,
             };
             #lithia::__private::CapturedComparisonInputs::of(&[#(#inputs),*])
         };
