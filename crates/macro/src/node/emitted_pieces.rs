@@ -3,8 +3,6 @@
 
 //! The pieces every expansion emits: its site, captures and their rebinding (spec §4.2).
 
-use std::collections::HashSet;
-
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
@@ -206,16 +204,16 @@ pub(super) struct Analysis {
     pub(super) names: Vec<Ident>,
     pub(super) classes: Vec<CaptureClass>,
     pub(super) self_class: Option<CaptureClass>,
-    /// The names used outside every async block, `self` included.
-    pub(super) evaluated: HashSet<String>,
+    /// What a keyed node compares of them, each with whether the maker's own code uses its value.
+    pub(super) compared: Vec<(FieldPath, bool)>,
 }
 
 pub(super) fn analysed(captures: CaptureAnalyzer) -> Analysis {
     let classes: Vec<CaptureClass> =
         captures.found.iter().map(|ident: &Ident| captures.class(&ident.to_string())).collect();
     let self_class: Option<CaptureClass> = captures.uses_self.then(|| captures.class("self"));
-    let evaluated: HashSet<String> = captures.evaluated();
-    Analysis { names: captures.found, classes, self_class, evaluated }
+    let compared: Vec<(FieldPath, bool)> = captures.compared();
+    Analysis { names: captures.found, classes, self_class, compared }
 }
 
 pub(super) fn analyse(body: &Expr) -> Analysis {

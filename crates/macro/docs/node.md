@@ -219,6 +219,10 @@ let table = node!(|user, name| {
 - A derived node or an async block found again runs again only if one of its captures changed; a node it captured is the
   same while it is that node, whatever it holds. So name what a block should follow: read it in the body that makes the
   block, `let id = *user.get();`, and let the block use `id`.
+- Of a struct, `self` too, the fields that are used count, each for itself: `load(self.user.id)` starts again as that `id`
+  changes, whatever else `self` holds. Passed on whole, `self.load()` or `load(&app)`, it counts whole, and as changed in
+  every run of the maker if its type has no `PartialEq`: pass the fields instead. A field that can't be compared goes by
+  what holds it, so `app.client.load(id)` starts again as `id` changes while `app` is the same `Arc`.
 - A value, a field's too, and a block that emits are evaluated in each run of the maker, so what else such a block does is
   done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
   from outside wrote stays, and another is written, as is one after a run that gave none.
@@ -238,9 +242,9 @@ let table = node!(|user, name| {
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
 - What a load reads through something else isn't seen: a closure or `fn` pointer from outside the block called by its
-  name, a node behind an `Arc`, which is compared by its pointer or its own `==`, a static, and the value of a node that
-  only async code reads, `emit { a: async move { load(*n.get()).await } }`. Read it into a local before the `node!`,
-  `let page = *app.page.get();`, and use that.
+  name, a node in an `Arc` that is passed on whole, `load(&app)`, which is compared by its pointer or its own `==`, a
+  static, and the value of a node that only async code reads, `emit { a: async move { load(*n.get()).await } }`. Read it
+  into a local before the `node!`, `let page = *app.page.get();`, and use that.
 
 # Names and errors
 
