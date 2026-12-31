@@ -194,8 +194,7 @@ fn body(
     let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
     // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
     // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
-    let mut by_type: bool =
-        !is_async && !parenthesized && host.is_none() && matches!(closure.output, syn::ReturnType::Default);
+    let mut by_type: bool = !is_async && !parenthesized && host.is_none();
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
     let mut body: Expr = match ungroup_all(&written) {
         Expr::Paren(paren) => (*paren.expr).clone(),
@@ -210,14 +209,10 @@ fn body(
         RewriteSelf.visit_expr_mut(&mut body);
     }
     // What the body returns is its node's value: awaited where it is a future, which a type written for it allows as
-    // well (spec §3.1). An arrow is the closure's own type.
+    // well (spec §3.1).
     let typed: Option<&Type> = typed_value_of(host, emits.node, &written);
-    let arrow: Option<&Type> = match &closure.output {
-        syn::ReturnType::Type(_, ty) => Some(ty),
-        syn::ReturnType::Default => None,
-    };
-    let by_value: bool = !target.unit_host() && !parenthesized && (is_async || (typed.is_some() && arrow.is_none()));
-    let awaits_returned: bool = by_value && await_returned_futures(&mut body, arrow.or(typed), holds, is_async);
+    let by_value: bool = !target.unit_host() && !parenthesized && (is_async || typed.is_some());
+    let awaits_returned: bool = by_value && await_returned_futures(&mut body, typed, holds, is_async);
     by_type |= awaits_returned && !is_async;
     // An async body's value is its future's output, which the closure's type cannot name: it is
     // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
@@ -284,7 +279,7 @@ pub(super) fn expand_derived(
         true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
         false => TokenStream::new(),
     };
-    let call: TokenStream = creation_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation);
+    let call: TokenStream = creation_call(&body, &kept, host, outputs, holds, init, &chains.creation);
     let create: TokenStream = quote! {
         #begin
         #(#takes)*
@@ -304,7 +299,6 @@ pub(super) fn expand_derived(
 /// emits or whose node has outputs, how its runs end (spec §3.1, §3.6, §3.7, §8).
 #[allow(clippy::too_many_arguments)]
 fn creation_call(
-    closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
@@ -315,7 +309,7 @@ fn creation_call(
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
-    let closure_tokens: TokenStream = runs_closure(closure, body, kept, host, &stmts);
+    let closure_tokens: TokenStream = runs_closure(body, kept, host, &stmts);
     let kind: TokenStream = match (body.is_async, body.by_type) {
         (true, _) => quote!(#lithia::__private::WrittenAsync),
         // Its value's type says, as an emit's does.
@@ -353,21 +347,11 @@ fn creation_call(
 
 /// The closure a derived node's runs call. A plain body's captures live in it, and each run sees them by reference;
 /// an async body's live in one Arc, cloned once per run.
-fn runs_closure(
-    closure: &ExprClosure,
-    body: &AnalysedBody,
-    kept: &[Ident],
-    host: Option<&Type>,
-    stmts: &[syn::Stmt],
-) -> TokenStream {
+fn runs_closure(body: &AnalysedBody, kept: &[Ident], host: Option<&Type>, stmts: &[syn::Stmt]) -> TokenStream {
     let body_tokens: &TokenStream = &body.tokens;
-    // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
-    let returned: Option<&Type> = match &closure.output {
-        syn::ReturnType::Type(_, ty) => Some(ty),
-        // Its value's type decides, beside the node's.
-        syn::ReturnType::Default if body.by_type => None,
-        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),
-    };
+    // What the body returns is of the node's type, where one is written and its value's type need not decide.
+    let returned: Option<&Type> =
+        typed_value_of(host, body.emits.node, &body.written).filter(|_: &&Type| !body.by_type);
     if !body.is_async {
         let rebind: TokenStream = by_reference(kept);
         let output: Option<TokenStream> = returned.map(|ty: &Type| quote!(-> #ty));

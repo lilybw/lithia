@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use proc_macro2::Span;
 use syn::ext::IdentExt;
-use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
+use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, Type, UnOp};
 
 use super::Position;
 use crate::input::{Form, NodeInput, OptionArg};
@@ -79,8 +79,7 @@ pub enum BoundNodeForm {
         /// Whether it is written in parentheses.
         kept: bool,
     },
-    /// A derived node of a closure, and its value's type if written, `|x|: T { … }` or `|x| -> T { … }`, or
-    /// said by its `init`.
+    /// A derived node of a closure, and its value's type if written, `|x| -> T { … }`, or said by its `init`.
     Derived(Option<String>),
     /// An async source node, `node!(async { … })`, and its value's type if its `init` says it.
     Async(Option<String>),
@@ -372,13 +371,8 @@ pub(super) fn shape(input: &NodeInput) -> BoundNodeForm {
         return BoundNodeForm::Graph(None);
     }
     match input.form() {
-        Ok(Form::Derived(closure)) => {
-            let returned: Option<&Type> = match &closure.output {
-                ReturnType::Type(_, ty) => Some(ty),
-                ReturnType::Default => None,
-            };
-            let written: Option<String> = input.ty.as_ref().or(returned).map(super::walk::type_text);
-            BoundNodeForm::Derived(written.or_else(|| init_type(input)))
+        Ok(Form::Derived(_)) => {
+            BoundNodeForm::Derived(input.ty.as_ref().map(super::walk::type_text).or_else(|| init_type(input)))
         }
         Ok(Form::AsyncSource(_)) => BoundNodeForm::Async(init_type(input)),
         Ok(Form::Source(value)) => match ungroup_all(value) {

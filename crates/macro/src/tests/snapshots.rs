@@ -21,7 +21,7 @@ const CASES: &[(&str, &str)] = &[
     ("async_source_move", "async move { tx.send(1) }"),
     ("derived", "|n| *n.get() + offset"),
     ("derived_name", "|n| compute"),
-    ("derived_typed_future", "|n|: String { load(*n.get()) }"),
+    ("derived_typed_future", "|n| -> String { load(*n.get()) }"),
     ("derived_reads", "|n, b.c| n.get() + b.c.get().len() + offset"),
     ("derived_paths", "|n| self.total.set(*n.get() + self.base)"),
     ("derived_move", "move |n| tx.send(*n.get())"),
@@ -50,23 +50,23 @@ const CASES: &[(&str, &str)] = &[
     ("derived_options", "|n| *n.get(), { batches: WHOLE, resilience: NONE }"),
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
     ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
-    ("outputs_host_typed", "|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    ("outputs_host_typed", "|n| -> u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
     // A body that emits its node's own value itself: its emits, and what it returns, say how its runs end (spec §3.6).
     ("node_emit", "|n| { if n.get() > 3 { emit { node: *n.get() } } }"),
     ("node_emit_and_value", "|n| (low) { emit { node: 1, low: 2u32 }; doubled(*n.get()) }"),
-    ("node_emit_async", "async |n|: u64 { emit { node: 1 }; u64::from(*n.get()) }"),
+    ("node_emit_async", "async |n| -> u64 { emit { node: 1 }; u64::from(*n.get()) }"),
     ("node_emit_source", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
     ("node_emit_in_select", "async |n| { tokio::select! { v = next(&n) => emit { node: v }, else => {} } }"),
     ("node_emit_source_block", "{ if c { emit { node: 1u32 } } }"),
     ("node_emit_source_keyed", "{ emit { node: size * 2 } }, { key: id }"),
     ("node_emit_source_host", "(low) { if c { emit { node: 1u32 } } emit { low: 1u32 } }, { init: 7 }"),
-    ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    ("outputs_host_typed_async", "async |n| -> u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];
 
 /// Sites a `let` names, `let pos: Pos = node!(…)`, whose sub-graphs are built as the type `types!()` defines.
 const NAMED: &[(&str, &str)] = &[
     ("named_fields", "pub x: u32 = start, y: u32 = |x| *x.get() * 2, size: node!(pub w: u32 = 3, { disposed: MASK })"),
-    ("named_outputs", "|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) }"),
+    ("named_outputs", "|n| -> u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) }"),
     ("named_source_outputs", "(pub low: u32) { emit { low: 1 } }"),
 ];
 
@@ -87,19 +87,19 @@ fn make(start: u32) -> Pos {
         pub x: u32 = start,
         y: u32 = |x| *x.get() * 2,
         size: node!(pub w: u32 = 3, inner: node!(d: u8 = 1)),
-        label: |x|: Label (upper: String) { emit { upper: String::new() }; Label }
+        label: |x| -> Label (upper: String) { emit { upper: String::new() }; Label }
     );
     pos
 }
 
 fn till(n: &SourceHandle<u32>) -> Till {
-    let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
+    let till: Till = node!(|n| -> u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
 }
 
 fn count(start: u32) -> Count {
     let count: Count = node!(start as u64);
-    let doubled: Doubled = node!(|count|: u64 { *count.get() * 2 });
+    let doubled: Doubled = node!(|count| -> u64 { *count.get() * 2 });
     let seen: Seen = node!(count.accessor());
     count
 }

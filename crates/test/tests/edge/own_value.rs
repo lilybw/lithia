@@ -646,21 +646,26 @@ async fn a_nodes_type_comes_from_its_emits_its_returned_value_or_a_written_type(
         }
     });
     settles(&literal, 1i64).await;
-    // Written: after the parameters it is the node's, after an arrow the body's.
-    settles(&node!(|n|: u64 { emit { node: (*n.get()).into() }; }), 7).await;
-    settles(&node!(|n|: u64 { emit { node: 1 }; log(1); }), 1).await;
-    settles(&node!(|n|: u64 { emit { node: 1 }; (*n.get()).into() }), 7).await;
+    // Written after the arrow: the node's own type.
     settles(
         &node!(|n| -> u64 {
-            emit { node: 1 };
-            (*n.get()).into()
+            emit { node: (*n.get()).into() };
         }),
         7,
     )
     .await;
     settles(
-        &node!(|n| -> () {
-            emit { node: *n.get() };
+        &node!(|n| -> u64 {
+            emit { node: 1 };
+            log(1);
+        }),
+        1,
+    )
+    .await;
+    settles(
+        &node!(|n| -> u64 {
+            emit { node: 1 };
+            (*n.get()).into()
         }),
         7,
     )
@@ -704,14 +709,14 @@ async fn a_type_the_emits_leave_open_is_never_fixed_by_a_body_that_returns_nothi
 async fn a_returned_value_coerces_to_the_written_type_as_an_emits_does() {
     let n: SourceHandle<u32> = node!(7);
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let both: DerivedHandle<Doubling> = node!(|n|: Doubling {
+    let both: DerivedHandle<Doubling> = node!(|n| -> Doubling {
         let by: u32 = *n.get();
         emit { node: Box::new(move |v: u32| v * by) };
         Box::new(move |v: u32| v + by)
     }, { init: nothing() });
     lithia::testing::settled(&both).await;
     assert_eq!(both.get()(3), 10);
-    let waits: DerivedHandle<Doubling> = node!(async |n|: Doubling {
+    let waits: DerivedHandle<Doubling> = node!(async |n| -> Doubling {
         let by: u32 = *n.get();
         emit { node: Box::new(move |v: u32| v * by) };
         gate.notified().await;
@@ -736,7 +741,7 @@ async fn a_value_returned_from_a_macros_arm_is_the_runs_last_item() {
     });
     settles(&early, 8).await;
     // A `return` without a value in an arm, of a body of a written type that returns nothing.
-    let plain: DerivedHandle<u32> = node!(|n|: u32 {
+    let plain: DerivedHandle<u32> = node!(|n| -> u32 {
         emit { node: *n.get() };
         tokio::select! {
             biased;
@@ -789,8 +794,13 @@ async fn an_async_body_that_emits_its_node_is_typed_as_a_synchronous_one() {
         9,
     )
     .await;
-    settles(&node!(async |n|: u64 { emit { node: (*n.get()).into() }; }), 7).await;
-    settles(&node!(async |n|: u64 { emit { node: 1 }; (*n.get()).into() }), 7).await;
+    settles(
+        &node!(async |n| -> u64 {
+            emit { node: (*n.get()).into() };
+        }),
+        7,
+    )
+    .await;
     settles(
         &node!(async |n| -> u64 {
             emit { node: 1 };

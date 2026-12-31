@@ -1,4 +1,4 @@
-// node!(|n|: String { load(*n.get()) })
+// node!(|n| -> String { load(*n.get()) })
 
 {
     fn __lithia_scope () {
@@ -6,7 +6,7 @@
         :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
     } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
     static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
-        "| n |: String { load (* n . get ()) }"
+        "| n | -> String { load (* n . get ()) }"
     } else {
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;

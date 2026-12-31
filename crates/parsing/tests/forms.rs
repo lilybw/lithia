@@ -165,7 +165,7 @@ fn a_fields_options_join_the_input_of_its_own_node() {
     assert_eq!(forms("y: |x| { 1 } { no_equals }"), ["| x | { 1 } , { no_equals }"]);
     assert_eq!(forms("y: |x| limit { no_equals }"), ["| x | limit , { no_equals }"]);
     assert_eq!(forms("y: |x| low { emit { low: 1 } } { key: 1 }"), ["| x | low { emit { low : 1 } } , { key : 1 }"]);
-    assert_eq!(forms("y: |x|: u32 { 1 } { key: 1 }"), ["| x |: u32 { 1 } , { key : 1 }"]);
+    assert_eq!(forms("y: |x| -> u32 { 1 } { key: 1 }"), ["| x | -> u32 { 1 } , { key : 1 }"]);
     assert_eq!(forms("y: (a, b) { } { key: 1 }"), ["(a , b) { } , { key : 1 }"]);
     assert_eq!(forms("y: unsafe { f() } { key: 1 }"), ["unsafe { f () } , { key : 1 }"]);
     assert_eq!(forms("y: if a { 1 } else { 2 } { key: 1 }"), ["if a { 1 } else { 2 } , { key : 1 }"]);
@@ -211,7 +211,7 @@ fn one_output_takes_its_options_without_parentheses() {
         ("|x| out { init: 0 } { emit { out: 1 } }", "|x| (out { init: 0 }) { emit { out: 1 } }"),
         ("|x| out: u32 { init: 0 } { emit { out: 1 } }", "|x| (out: u32 { init: 0 }) { emit { out: 1 } }"),
         ("|x| pub out { no_equals } { *x.get() }", "|x| (pub out { no_equals }) { *x.get() }"),
-        ("|x|: u8 out { no_equals } { 1 }, { key: 1 }", "|x|: u8 (out { no_equals }) { 1 }, { key: 1 }"),
+        ("|x| -> u8 out { no_equals } { 1 }, { key: 1 }", "|x| -> u8 (out { no_equals }) { 1 }, { key: 1 }"),
         ("|x| out: u32 { emit { out: 1 } }", "|x| (out: u32) { emit { out: 1 } }"),
         ("|x| out {}", "|x| (out) {}"),
     ] {
@@ -286,8 +286,8 @@ fn a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one() 
         ("|n| node { }", &output),
         ("|n| r#node { }", &output),
         ("|n| pub node: u32 { }", &output),
-        ("|n|: u8 node { 0 }", &output),
-        ("|n|: u8 (node: u32 { init: 0 }) { 0 }", &output),
+        ("|n| -> u8 node { 0 }", &output),
+        ("|n| -> u8 (node: u32 { init: 0 }) { 0 }", &output),
         ("(low, node) { }", &output),
         ("(node) async { }", &output),
     ];
@@ -485,15 +485,20 @@ fn host_of(src: &str) -> (String, Vec<String>) {
 #[test]
 fn the_nodes_own_type_follows_its_parameters() {
     let cases: &[(&str, &str, &[&str])] = &[
-        ("|a|: u32 (x, y) { emit { x: 1, y: 2 }; 3 }", "u32", &["x", "y"]),
-        ("|a|: (u32, u32) (x) { (1, 2) }", "(u32 , u32)", &["x"]),
-        ("|a|: Vec<u8> (pub x: u64 { init: 0 }) { vec![] }", "Vec < u8 >", &["x"]),
-        ("|a|: fn() -> u32 (x) { f }", "fn () -> u32", &["x"]),
-        ("async |a|: u32 (x) { 3 }", "u32", &["x"]),
-        ("async move |a|: &'static str (x) { \"hi\" }", "& 'static str", &["x"]),
-        ("|a|: u32 x { 3 }", "u32", &["x"]),
-        ("|a|: u32 pub x: u64 { 3 }", "u32", &["x"]),
-        ("|a|: u32 { 3 }", "u32", &[]),
+        ("|a| -> u32 (x, y) { emit { x: 1, y: 2 }; 3 }", "u32", &["x", "y"]),
+        ("|a| -> (u32, u32) (x) { (1, 2) }", "(u32 , u32)", &["x"]),
+        ("|a| -> Vec<u8> (pub x: u64 { init: 0 }) { vec![] }", "Vec < u8 >", &["x"]),
+        ("|a| -> fn() -> u32 (x) { f }", "fn () -> u32", &["x"]),
+        ("async |a| -> u32 (x) { 3 }", "u32", &["x"]),
+        ("async move |a| -> &'static str (x) { \"hi\" }", "& 'static str", &["x"]),
+        ("|a| -> u32 x { 3 }", "u32", &["x"]),
+        ("|a| -> u32 pub x: u64 { 3 }", "u32", &["x"]),
+        ("|a| -> std::time::Duration (x) { d }", "std :: time :: Duration", &["x"]),
+        ("|a| -> std::time::Duration x { d }", "std :: time :: Duration", &["x"]),
+        ("|a| -> (u32, u32) x { (1, 2) }", "(u32 , u32)", &["x"]),
+        ("|a| -> Vec<u8> x { vec![] }", "Vec < u8 >", &["x"]),
+        ("|a| -> &dyn Fn (u32) { f }", "& dyn Fn (u32)", &[]),
+        ("|a| -> u32 { 3 }", "u32", &[]),
         ("|a| (x) { 3 }", "", &["x"]),
         ("|a| ::core::convert::identity(1)", "", &[]),
     ];
@@ -502,22 +507,27 @@ fn the_nodes_own_type_follows_its_parameters() {
             ((*ty).to_owned(), outputs.iter().map(|o: &&str| (*o).to_owned()).collect());
         assert_eq!(host_of(src), expected, "{src}");
     }
-    assert_eq!(form("|a|: u32 { 3 }"), "derived");
-    assert_eq!(form("|a|: u32 (x) { 3 }, { disposed: MASK }"), "derived");
+    assert_eq!(form("|a| -> u32 { 3 }"), "derived");
+    assert_eq!(form("|a| -> u32 (x) { 3 }, { disposed: MASK }"), "derived");
 }
 
 #[test]
 fn the_nodes_own_type_takes_a_block_and_a_type() {
     let body: &str = "after the node's own type come its outputs and a block, or a block";
-    for src in ["|a|: u32 *a.get()", "|a|: u32 a + 1", "|a|: Vec<u8> (x)", "|a|: u32", "|a|: u32 x"] {
+    for src in [
+        "|a| -> u32 *a.get()",
+        "|a| -> u32 a + 1",
+        "|a| -> Vec<u8> (x)",
+        "|a| -> u32",
+        "|a| -> u32 x",
+        "|a| -> u32: u32 { 1 }",
+    ] {
         assert!(error(src).contains(body), "{src}: {}", error(src));
     }
-    assert!(error("|a|: Point { x: 1 }").contains("written in its block"));
-    assert!(error("|a|: u32 x { y: 1 }").contains("written in its block"));
-    assert!(error("|a|: { 1 }").contains("expected the node's own type after `:`"));
+    assert!(error("|a| -> Point { x: 1 }").contains("written in its block"));
+    assert!(error("|a| -> u32 x { y: 1 }").contains("written in its block"));
     // A type in parentheses is a type: `(x)` is `x`, followed by a block.
-    assert_eq!(host_of("|a|: (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
-    assert!(error("|a| -> u32: u32 { 1 }").contains("expected"));
+    assert_eq!(host_of("|a| -> (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
 }
 
 /// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor, `G`raph or `N`amed.
@@ -540,10 +550,11 @@ fn roles(src: &str) -> String {
 fn a_named_types_fields_take_the_handle_their_form_makes() {
     let fields: &str = "a: 1, b: |a| *a.get(), c: async move |a| 1, d: async { 2 }, e: a.accessor(), \
                         f: node!(3), g: node!(|a| 4), h: node!(a.accessor()), i: node!(x: 1), \
-                        j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a|: u8 { 5 }), \
+                        j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a| -> u8 { 5 }), \
                         m: make(), n: (|| 6)";
     assert_eq!(roles(fields), "SDDSASDAGGGDSS");
-    let derived: lithia_parsing::layout::Layout = parsed("|n|: u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
+    let derived: lithia_parsing::layout::Layout =
+        parsed("|n| -> u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
     assert!(matches!(derived.host, lithia_parsing::layout::Role::Derived));
     assert_eq!(derived.host_ty.to_token_stream().to_string(), "u64");
     assert!(

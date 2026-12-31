@@ -283,8 +283,8 @@ impl FieldInferrer<'_> {
                     params = format!("|{params}|");
                 }
                 format!(
-                    "this closure does not say the type of `{name}`'s value; write it after its parameters or its \
-                     arrow, as `{params}: T {{ … }}` or `{params} -> T {{ … }}`"
+                    "this closure does not say the type of `{name}`'s value; write it after its arrow, as \
+                     `{params} -> T {{ … }}`"
                 )
             }
             (Ok(Form::AsyncSource(_)), _) => format!(

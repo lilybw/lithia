@@ -6,19 +6,19 @@ fn make(start: u32) -> Pos {
         pub x: u32 = start,
         y: u32 = |x| *x.get() * 2,
         size: node!(pub w: u32 = 3, inner: node!(d: u8 = 1)),
-        label: |x|: Label (upper: String) { emit { upper: String::new() }; Label }
+        label: |x| -> Label (upper: String) { emit { upper: String::new() }; Label }
     );
     pos
 }
 
 fn till(n: &SourceHandle<u32>) -> Till {
-    let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
+    let till: Till = node!(|n| -> u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
 }
 
 fn count(start: u32) -> Count {
     let count: Count = node!(start as u64);
-    let doubled: Doubled = node!(|count|: u64 { *count.get() * 2 });
+    let doubled: Doubled = node!(|count| -> u64 { *count.get() * 2 });
     let seen: Seen = node!(count.accessor());
     count
 }

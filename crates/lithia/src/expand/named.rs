@@ -36,9 +36,9 @@ pub(super) type Never = <fn() -> ! as TypeofNever>::Output;
 /// The value a named sub-graph's body ends with where its host-node holds `()`: `()`, or none (spec §4.3).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a named sub-graph's host-node holds `()` unless its type is written: `|n|: T (…)`",
+    message = "a named sub-graph's host-node holds `()` unless its type is written: `|n| -> T (…)`",
     label = "this value is not `()`",
-    note = "write the host-node's type after its parameters, as `|n|: u32 (a, b) {{ … }}`, or end the body with `;`"
+    note = "write the host-node's type after its parameters, as `|n| -> u32 (a, b) {{ … }}`, or end the body with `;`"
 )]
 pub trait HasUnitHost {}
 

@@ -259,18 +259,14 @@ fn output_type_ahead(input: ParseStream<'_>) -> bool {
         && (ahead.is_empty() || ahead.peek(Token![,]) || ahead.peek(syn::token::Brace))
 }
 
-/// A type after a colon, `: Type`, if one is written; `expected` is the error where none parses, and `::f()` is no type.
-fn type_after_colon(input: ParseStream<'_>, expected: &str) -> syn::Result<Option<Type>> {
+/// An output's type after its name, `: Type`, if one is written; `::f()` is no type.
+fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
     if !input.peek(Token![:]) || input.peek(Token![::]) {
         return Ok(None);
     }
     input.parse::<Token![:]>()?;
+    let expected: &str = "expected the output's type after `:`: `name: Type { init: … }`";
     input.parse().map(Some).map_err(|error: syn::Error| syn::Error::new(error.span(), expected))
-}
-
-/// An output's type after its name, `: Type`, if one is written.
-fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
-    type_after_colon(input, "expected the output's type after `:`: `name: Type { init: … }`")
 }
 
 /// A visibility where none is taken, before a dependency or an option: refused, pointing at it.
@@ -298,7 +294,7 @@ pub(crate) struct DerivedInput {
     /// The names written as plain parameters, each a dependency of its own.
     pub(super) plain_params: Vec<String>,
     pub(super) outputs: Option<Vec<OutputSpec>>,
-    /// The node's own type, `|x|: T`, if written.
+    /// The node's own type, `|x| -> T`, if written.
     pub(super) host: Option<Type>,
 }
 
@@ -418,15 +414,13 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
     if let Some(errors) = errors {
         return Err(errors);
     }
-    let output: syn::ReturnType = if input.peek(Token![->]) { input.parse()? } else { syn::ReturnType::Default };
-    let host: Option<Type> = match output {
-        syn::ReturnType::Default => host_type(input)?,
-        syn::ReturnType::Type(..) => None,
+    // The node's own type, `-> T` (spec §3.7).
+    let host: Option<Type> = match input.parse::<syn::ReturnType>()? {
+        syn::ReturnType::Type(_, ty) => Some(*ty),
+        syn::ReturnType::Default => None,
     };
-    // Outputs follow the parameters, or the node's own type after them; never `-> T`.
-    let bare: bool = matches!(output, syn::ReturnType::Default);
     let mut outputs: Option<Vec<OutputSpec>> = None;
-    let body: Expr = if bare && input.peek(syn::token::Paren) && {
+    let body: Expr = if input.peek(syn::token::Paren) && {
         let ahead: ParseBuffer<'_> = input.fork();
         skip_parens(&ahead).is_ok() && ahead.peek(syn::token::Brace) && !(in_field && value_in_parens_ahead(input))
     } {
@@ -434,12 +428,12 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
         syn::parenthesized!(content in input);
         outputs = given_outputs(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if bare && single_output_ahead(input, in_field) {
+    } else if single_output_ahead(input, in_field) {
         outputs = Some(vec![parse_single_output(input, host.is_some())?]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else if host.is_some() {
-        // After the node's own type a block comes, as after `-> T`: an expression there may read
-        // as more of the type, `T <a as B>::c()`, so it is refused rather than guessed.
+        // After the node's own type a block comes, as in Rust: an expression there may read as more of the type,
+        // `T <a as B>::c()`, so it is refused rather than guessed.
         if !input.peek(syn::token::Brace) {
             return Err(input.error(diagnostics::HOST_BODY));
         }
@@ -470,14 +464,9 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
             bindings.push(quote!(#binding));
         }
     }
-    let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
+    let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #body))?;
     let plain_params: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
     Ok(DerivedInput { closure, paths, plain_params, outputs, host })
-}
-
-/// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.
-fn host_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
-    type_after_colon(input, "expected the node's own type after `:`: `|x|: T (a, b) { … }`")
 }
 
 /// Whether the input starts one output without parentheses, then its body: `out { … }`, `pub out: Type { init: 0 } { … }`.

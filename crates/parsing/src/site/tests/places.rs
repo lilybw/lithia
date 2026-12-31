@@ -110,13 +110,13 @@ fn the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference() {
         "the field `s` holds a sub-graph in one and a node in the other"
     );
     assert_eq!(
-        differs("|c|: u8 (lo: u8) { 1 }", "|c| (lo: u8) { 1 }"),
+        differs("|c| -> u8 (lo: u8) { 1 }", "|c| (lo: u8) { 1 }"),
         "one's host-node holds `u8` and the other's `()`"
     );
     assert_eq!(differs("|c| (lo: u8) { }", "lo: u8 = 1"), "one has outputs and the other fields");
     assert_eq!(differs("1u8", "w: u8 = 1"), "one makes a node and the other a sub-graph");
     assert_eq!(differs("1u8", "2u16"), "one holds `u8` and the other `u16`");
-    assert_eq!(differs("1u8", "|c|: u8 { 1 }"), "one is a source node and the other a derived node");
+    assert_eq!(differs("1u8", "|c| -> u8 { 1 }"), "one is a source node and the other a derived node");
 }
 
 const RETURNED: &str = r#"

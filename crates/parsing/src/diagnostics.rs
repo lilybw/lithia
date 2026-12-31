@@ -76,7 +76,7 @@ pub fn emit_of_a_unit_host(source: bool) -> &'static str {
     match source {
         false => {
             "a named sub-graph's host-node holds `()` unless its type is written: write it after the parameters, as \
-             `|n|: T (…)`, to emit `node`"
+             `|n| -> T (…)`, to emit `node`"
         }
         true => {
             "a named sub-graph's source host-node holds `()`, so its body emits no `node`; give the value an output of \
@@ -357,7 +357,7 @@ pub const TYPED_PATH: &str = "only a plain name takes a type, `|x: T|`: a path a
 
 /// The message for what follows the node's own type and is neither outputs and a block nor a block.
 pub const HOST_BODY: &str =
-    "after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`";
+    "after the node's own type come its outputs and a block, or a block: `|x| -> T (a, b) { … }`, `|x| -> T { … }`";
 
 /// The message for options on a dependency, `|x { … }|`.
 pub const DEPENDENCY_OPTIONS: &str = "a dependency takes no options yet; the node's own go in braces after its body";
@@ -388,7 +388,7 @@ pub fn struct_literal_in_field(path: &syn::Path) -> String {
 /// The message for a struct literal written as a body; `typed` after the node's own type.
 pub fn struct_literal(typed: bool) -> &'static str {
     if typed {
-        "a struct literal returned from a body is written in its block: `|x|: T { Name { … } }`"
+        "a struct literal returned from a body is written in its block: `|x| -> T { Name { … } }`"
     } else {
         "a struct literal returned from a body is written in parentheses: `|x| (name { … })`"
     }
