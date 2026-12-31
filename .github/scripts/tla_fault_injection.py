@@ -769,7 +769,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "L50", "A run that hangs is ended by the limit", "Lifetimes.tla",
-        r"/\ n \in oneMore \cap atwork /\ n \notin due", r"/\ FALSE /\ n \in oneMore \cap atwork /\ n \notin due",
+        r"/\ n \in oneMore \ due", r"/\ FALSE /\ n \in oneMore \ due",
         "MCLastForeverBelow", "UnreachedIsCulled",
     ),
     SpecFaultInjectionTest(
@@ -845,8 +845,8 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLastKeyedMade", "KeyFindsNoneThatIsOver",
     ),
     SpecFaultInjectionTest(
-        "L64", "A node let go of below a scoped one leaves a maker that is supported", "Lifetimes.tla",
-        r"LeavesCreator(n) == ~Keep(n)", r"LeavesCreator(n) == FALSE",
+        "L64", "A node a maker holds below a scoped one let go of ends at rest too", "Lifetimes.tla",
+        r"\/ /\ n \in atwork \/ (heldBy[n] # None /\ n \in BlockedOf(anchors))", r"\/ /\ n \in atwork",
         "MCLastKeyedMade", "MadeIsSupported",
     ),
     SpecFaultInjectionTest(

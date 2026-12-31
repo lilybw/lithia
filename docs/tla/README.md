@@ -952,8 +952,8 @@ step below is one lock section or one atomic operation of the engine.
 - Creation: a node is linked to its parents with its first handle, then joins its maker's generation or takes support's
   self-reference, then registers with the nodes it writes. Its maker's next run releases the generation; a keyed node
   is held over, and is taken over or released before that run ends; one that is over by then is released, and made anew.
-  `.scoped()` turns a node into one its handles alone keep. A node let go of below a scoped one leaves its maker, unless
-  that fell too: then it stays with it, and comes back with it.
+  `.scoped()` turns a node into one its handles alone keep. A node its maker holds below a scoped one that is let go of
+  ends, at rest too and whether or not the maker is supported, and leaves the maker, whose next run makes it anew.
 - Support: each node counts its anchor and its supported parents, maker and writers. A crossing, under the node's lock,
   brings its state in line with its count and adds or takes one below. A node whose crossing leaves another behind it
   is marked, with a cascade in flight, until nothing below it lags. A rise returns its handle only once what it reaches
@@ -1069,9 +1069,9 @@ What the rules need:
   a parent's last value does.
 - Scoped nodes. The run of one that lost its handles is cancelled. It blocks its readers only as they take what it had
   written, and a handle on it again blocks nothing, until its last emission is out: from then on it blocks for good,
-  whatever its handles say as it ends, or what is below would follow a constant for ever. What a maker that lives made
-  below it leaves that maker: kept, it would be found by its key, and follow nothing. A reader at work as it is blocked goes after its next emission, so
-  the slower path of a diamond may miss the last value.
+  whatever its handles say as it ends, or what is below would follow a constant for ever. What a maker holds
+  below it ends, at rest too: kept, it would be found by its key, and follow nothing. A reader at work as it is blocked
+  goes after its next emission, so the slower path of a diamond may miss the last value.
 
 Undoing each rule (`tla_fault_injection.py`):
 
@@ -1105,7 +1105,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | Scoping a node takes it out of its maker's generation (L61) | `MCGeneration` | `GenerationsExact` |
 | A node ends once its last emission is delivered (L62) | `MCLastChain` | `OneEnds` |
 | A maker's run takes back no node that is over (L63) | `MCLastKeyedMade` | `KeyFindsNoneThatIsOver` |
-| A node let go of below a scoped one leaves a maker that is supported (L64) | `MCLastKeyedMade` | `MadeIsSupported` |
+| A node a maker holds below a scoped one let go of ends at rest too (L64) | `MCLastKeyedMade` | `MadeIsSupported` |
 | A scoped node that is over blocks for good, whatever its handles say (L65) | `MCLastPriceRates` | `GoneInTheEnd` |
 
 Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or have a key; a load that hangs until

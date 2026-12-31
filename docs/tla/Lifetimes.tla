@@ -149,7 +149,8 @@ SupportedBy(A, trusted) ==
     IN FixIn((A \cup trusted) \cap V, {n \in V : n \notin closed /\ n \notin scoped /\ n \notin B}, V)
 
 \* What the specification means: a node with an outside handle anchors, unless it is a ghost.
-TrueAnchors == {n \in Vis \ ghost : Total(hold, n) > 0} \cup ((oneMore \cap atwork) \ replaced) \cup over
+TrueAnchors == {n \in Vis \ ghost : Total(hold, n) > 0} \cup over
+               \cup {n \in oneMore \ replaced : n \in atwork \/ heldBy[n] # None}
 TrueSup == SupportedBy(TrueAnchors, {})
 
 \* A handle being cloned may count or not: on a parent that lives, it has a node below a scoped one wait less.
@@ -239,9 +240,11 @@ Want(n) == /\ n \notin ghost
 AskedToGo == replaced \cup (scoped \cap Body)
 \* The scoped nodes with a body whose last handle is gone: their runs are cancelled.
 Cancelled == {n \in scoped \cap Body : anchors[n] = 0}
-\* A node at work that nothing reaches is kept, unless it was asked to go. One whose last emission is out is, until it
-\* ends.
-KeptAtWork(n) == n \in over \/ (n \in atwork /\ n \notin ghost \cup AskedToGo)
+\* A node at work that nothing reaches is kept, unless it was asked to go; so is one its creator holds below a scoped node
+\* let go of, which ends at rest too. One whose last emission is out is, until it ends.
+KeptAtWork(n) == \/ n \in over
+                 \/ /\ n \in atwork \/ (heldBy[n] # None /\ n \in BlockedOf(anchors))
+                    /\ n \notin ghost \cup AskedToGo
 \* Whether n, settled as support holds sp, blocks what reads it, and the crossings of those that this changes something
 \* for. One that ended blocks for good, or never: no handle reached it as it was over, and one made since changes nothing.
 BlocksUnheld(n) == n \in scoped \/ PP(n) \cap blocking # {}
@@ -529,20 +532,13 @@ LetGoOf(n, sp) ==
     /\ \A c \in live \ ghost : n \notin Parents[c]
     /\ \A w \in (live \ ghost) \cup bodies : n \notin Captures(w)
 
-\* A node let go of leaves a creator that is supported, whose next run makes it anew. One whose creator fell too stays
-\* with it, and comes back with it.
-LeavesCreator(n) == ~Keep(n) /\ heldBy[n] # None /\ heldBy[n] \in supd
-
 \* A crossing under the node's lock: its state and support's self-reference follow its count, and
 \* what its edges reach changes by one before the lock is released. A crossing up that leaves a node
 \* below it behind marks its node with a cascade in flight.
 SettleCrossing(t, x) ==
     /\ x \in xing[t] /\ Unlocked(x[1]) /\ HoldsNoLock(t)
     /\ x[1] \in InSteps => ~SyncDown(x[1])
-    /\ \E n \in {x[1]} : \E left \in {IF LeavesCreator(x[1]) THEN {x[1]} ELSE {}} :
-       /\ heldBy' = [m \in Node |-> IF m \in left THEN None ELSE heldBy[m]]
-       /\ gen' = [c \in Node |-> gen[c] \ left]
-       /\ hover' = [c \in Node |-> hover[c] \ left]
+    /\ \E n \in {x[1]} :
        /\ support' = IF HeldAtWork(n) /\ Keep(n) THEN support \cup {n} ELSE support \ {n}
        /\ CASE SyncUp(n) ->
                  /\ supd' = supd \cup {n}
@@ -554,11 +550,11 @@ SettleCrossing(t, x) ==
                  /\ UNCHANGED <<supd, cnt, inflt>>
             [] OTHER ->
                  /\ supd' = supd \ {n}
-                 /\ ChangeCounts(t, Delta((IF n \in supd THEN OutE(n) ELSE {}) \cup left, -1), {x},
+                 /\ ChangeCounts(t, Delta(IF n \in supd THEN OutE(n) ELSE {}, -1), {x},
                                  BlockBelow(n, Blocks(n, supd \ {n})))
                  /\ UNCHANGED inflt
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, bodies, creating, ghost, budget, rising, lend,
-                   rs, locked>>
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
+                   budget, rising, lend, rs, locked>>
 
 \* The fall in steps: the node shows itself let go of, reads its count again, and shows itself supported as before where
 \* that has risen meanwhile, before anything below it has lost a count. An increment is either read or sees the node
@@ -752,7 +748,7 @@ WorkEnds(n) ==
 \* which may be at any moment, a delivery of an earlier value under way or not. A write under way is not a run. The time of
 \* a run that is due begins as it starts.
 IsOverWithoutOne(n) ==
-    /\ n \in oneMore \cap atwork /\ n \notin due /\ Unlocked(n)
+    /\ n \in oneMore \ due /\ Unlocked(n)
     /\ n \notin Body => n \notin unheard
     /\ over' = over \cup {n}
     /\ oneMore' = oneMore \ {n}
@@ -804,8 +800,7 @@ WorkSettled(n) ==
     /\ unheard' = unheard \cap atwork'
     /\ overtaken' = overtaken \cap atwork'
     /\ oneMore' = IF n \in supd' \ over /\ ~Want(n) THEN oneMore \cup {n} ELSE oneMore \ {n}
-    /\ replaced' = IF heldBy' = heldBy THEN replaced ELSE replaced \cup {n}
-    /\ UNCHANGED <<arriving, over, closed>>
+    /\ UNCHANGED <<arriving, over, closed, replaced>>
 
 -----------------------------------------------------------------------------
 
