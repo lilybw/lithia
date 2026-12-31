@@ -90,42 +90,32 @@ impl KeyArg {
     }
 }
 
-/// Binds the change detector of one capture, taken by reference before anything is cloned or moved.
-/// A handle counts by the value it holds where the maker's own code uses it, `evaluated`, and by its node otherwise.
-fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> TokenStream {
+/// Binds what the captures of a keyed node are compared by, taken by reference before anything is cloned or moved, as
+/// `__lithia_inputs`. A handle counts by its node, and where its maker's own code, `in_the_call`, uses it by its value.
+pub(super) fn detectors(compared: &[(FieldPath, bool)], in_the_call: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let handles: Ident = format_ident!("{}", if evaluated { "ByHeldValue" } else { "ByNode" });
+    let inputs = compared.iter().map(|(path, evaluated): &(FieldPath, bool)| {
+        let handles: Ident = format_ident!("{}", if in_the_call && *evaluated { "ByHeldValue" } else { "ByNode" });
+        // What holds a field stands for one that cannot be compared, the nearest first (spec §4.7).
+        let detectors = (1..=path.len()).rev().map(|length: usize| {
+            let value: &[Ident] = &path[..length];
+            quote! {
+                &(&&&&#lithia::__private::DetectTarget(
+                    #(#value).*.__lithia_capture_ref(), #lithia::__private::HandleComparison::#handles,
+                )).__lithia_probe()
+            }
+        });
+        quote!(&[#(#detectors),*])
+    });
     quote! {
-        let #probe = {
+        let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = {
             #[allow(unused_imports)]
             use #lithia::__private::{
                 MethodResolutionCapture as _, DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _,
                 DetectViaOpaque as _,
             };
-            (&&&&#lithia::__private::DetectTarget(
-                (#value).__lithia_capture_ref(), #lithia::__private::HandleComparison::#handles,
-            )).__lithia_probe()
+            #lithia::__private::CapturedComparisonInputs::of(&[#(#inputs),*])
         };
-    }
-}
-
-/// Binds what the captures of a keyed node are compared by, as `__lithia_inputs`; `in_the_call` where its maker's own
-/// code evaluates it, so that a node it reads there counts by its value (spec §4.7).
-pub(super) fn detectors(compared: &[(FieldPath, bool)], in_the_call: bool) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = compared
-        .iter()
-        .enumerate()
-        .map(|(index, (path, evaluated)): (usize, &(FieldPath, bool))| {
-            let probe: Ident = format_ident!("__lithia_p{}", index);
-            let binding: TokenStream = detector_binding(&probe, quote!(#(#path).*), in_the_call && *evaluated);
-            (probe, binding)
-        })
-        .unzip();
-    quote! {
-        #(#bindings)*
-        let __lithia_inputs: #lithia::__private::CapturedComparisonInputs =
-            #lithia::__private::CapturedComparisonInputs::of(&[#(&#refs),*]);
     }
 }
 

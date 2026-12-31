@@ -541,6 +541,37 @@ fn page_of(app: &App) -> Page {
     Page(*app.page.get())
 }
 
+/// A field that can't be compared goes by what holds it: the same `Arc` is the same, though a node in it goes by its value.
+#[lithia::test]
+async fn a_field_that_cannot_be_compared_goes_by_what_holds_it() {
+    struct Shared {
+        numbered: std::sync::Mutex<u32>,
+        page: SourceHandle<u32>,
+    }
+    let page: SourceHandle<u32> = node!(1);
+    let y: SourceHandle<u32> = node!(1);
+    let shared: Arc<Shared> = Arc::new(Shared { numbered: std::sync::Mutex::new(1), page: page.clone() });
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|page, y| {
+        let _ = (page.get(), y.get());
+        let two = node!(
+            (by_field, by_both) {
+                let number: u32 = *shared.numbered.lock().unwrap();
+                emit { by_field: load_page(Page(number)), by_both: load_page(Page(number * *shared.page.get())) };
+            },
+            { key: 0u8 }
+        );
+        vec![two.by_field.clone(), two.by_both.clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    for (changed, held) in [(&y, [9, 9]), (&page, [9, 20])] {
+        made.iter().for_each(|node: &SourceHandle<u32>| node.set(9));
+        changed.set(2);
+        lithia::flush().await;
+        assert_eq!(held_by(&made).await, held);
+    }
+}
+
 /// A keyed derived node and a keyed async block, once made.
 type Pieces = Option<(DerivedHandle<u32>, SourceHandle<u32>)>;
 

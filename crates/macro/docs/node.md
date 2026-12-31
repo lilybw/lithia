@@ -221,7 +221,8 @@ let table = node!(|user, name| {
   block, `let id = *user.get();`, and let the block use `id`.
 - Of a struct, `self` too, the fields that are used count, each for itself: `load(self.user.id)` starts again as that `id`
   changes, whatever else `self` holds. Passed on whole, `self.load()` or `load(&app)`, it counts whole, and as changed in
-  every run of the maker if its type has no `PartialEq`: pass the fields instead.
+  every run of the maker if its type has no `PartialEq`: pass the fields instead. A field that can't be compared goes by
+  what holds it, so `app.client.load(id)` starts again as `id` changes while `app` is the same `Arc`.
 - A value, a field's too, and a block that emits are evaluated in each run of the maker, so what else such a block does is
   done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
   from outside wrote stays, and another is written, as is one after a run that gave none.
