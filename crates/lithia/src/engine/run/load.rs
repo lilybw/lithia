@@ -380,10 +380,9 @@ impl LoadTask {
             }
         };
         let lands: bool = written.as_ref().is_some_and(|written: &Written| written.landed.is_some());
-        if emits.own_value || (lands && self.load.output.is_none()) {
-            let run: Option<RunId> = self.origin().run.as_ref().map(|run: &Arc<RunControl>| run.id());
-            ending::note_emission(node.as_node(), &node.scheduling().lock(), run, Some(&self.load));
-        }
+        let run: Option<RunId> = self.origin().run.as_ref().map(|run: &Arc<RunControl>| run.id());
+        let is_last: bool = (emits.own_value || (lands && self.load.output.is_none()))
+            && ending::note_emission(node.as_node(), &node.scheduling().lock(), run, Some(&self.load));
         let next: Option<Box<LoadTask>> = written.as_mut().and_then(|written: &mut Written| written.next.take());
         let origin: &Arc<LoadOrigin> = self.origin();
         let landed: Stamp = written.as_ref().and_then(|written: &Written| written.landed).unwrap_or_default();
@@ -425,7 +424,9 @@ impl LoadTask {
             closes.append(deliver_into(batch, &windows, origin.writer, item));
         }
         closes.append(held.let_go());
-        ending::end_if_last_emission_is_out(node);
+        if is_last {
+            ending::end_after_last_emission(node);
+        }
         start_tasks(node, tasks);
         closes
     }
@@ -456,7 +457,8 @@ impl LoadTask {
         let since: Stamp = ids::now();
         let (mut polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
         // What it gives just as its time is over still counts.
-        if matches!(polled, LoadPoll::Pending) && self.time.is_over(node, cx) {
+        let time_is_over: bool = matches!(polled, LoadPoll::Pending) && self.time.is_over(node, cx);
+        if time_is_over {
             if !emits.own_value {
                 diag::stopped_without_last_emission(node.site_of(self.load.output));
             }
@@ -464,7 +466,11 @@ impl LoadTask {
             polled = LoadPoll::Ended(self.write().ends_without_value(node.as_node(), None));
         }
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
-        (goes_on, self.deliver(node, polled, emits, since))
+        let closes: PropagationWindowTokens = self.deliver(node, polled, emits, since);
+        if time_is_over {
+            ending::end_after_last_emission(node);
+        }
+        (goes_on, closes)
     }
 }
 

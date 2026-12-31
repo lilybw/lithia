@@ -26,9 +26,6 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
 - `node!(move |s.rate| *s.rate.get() * s.scale)`, where `s` is a struct of your own that holds a handle, does not compile:
   "`Settings` cannot be read: it is not `Readable`". Leave out `move`, or name the handle first: `let rate = s.rate.clone();`.
-- A scoped node whose last handle drops before its first run, and which a clone of its `StateReader` reaches again later,
-  runs then on what its parents are by then: after `drop(y); x.set(5); dispose(&x);` it fails, as reading `x` does, rather
-  than run on 5. Keep `y`, or take the clone, before `x` is disposed of.
 - A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found

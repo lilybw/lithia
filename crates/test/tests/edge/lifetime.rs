@@ -796,3 +796,18 @@ async fn a_node_reached_again_runs_on_the_write_it_missed() {
         assert_eq!(*seen.lock().unwrap(), [1, 5, 9], "support holds it");
     }
 }
+
+/// A scoped node let go of before its first run still has the last value of a parent disposed of meanwhile to run on.
+#[lithia::test]
+async fn a_node_reached_again_runs_on_the_last_value_of_a_parent_it_lost() {
+    let x: SourceHandle<u32> = node!(1);
+    let doubled: DerivedHandle<u32> = node!(async |x| *x.get() * 2).scoped();
+    let state: StateReader = doubled.node.state();
+    drop(doubled);
+    x.set(5);
+    lithia::dispose(&x);
+    let again: StateReader = state.clone();
+    lithia::flush().await;
+    lithia_test::until(|| *again.get() != State::Pending).await;
+    assert_eq!(*again.get(), State::Ready);
+}

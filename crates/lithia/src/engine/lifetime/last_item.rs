@@ -165,8 +165,8 @@ pub(crate) fn delivered(reader: &NodeRef) {
 }
 
 /// `node`, which lost a parent, may have come to rest: what it kept for that goes, but for the last items a failure holds
-/// it back from, and it is a constant if nothing can change it any more. One that ends with an emission ends here once that
-/// is out. With no lock held.
+/// it back from, and it is a constant if nothing can change it any more. One marked to end with
+/// its next emission ends here if its work is over without one. With no lock held.
 pub(crate) fn come_to_rest(node: &NodeRef) {
     ending::settle_at_rest(node);
     let seen: LastItems = {

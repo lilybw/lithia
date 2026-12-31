@@ -68,6 +68,31 @@ async fn an_effect_is_replaced_as_its_maker_runs_again() {
     notes.become_these(&[(1, 10), (2, 10), (2, 11)]).await;
 }
 
+/// What a node had yet to give goes with it as its maker runs again, and so does what only read that node.
+#[lithia::test]
+async fn a_node_at_work_goes_at_once_as_its_maker_runs_again() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let page: SourceHandle<u32> = node!(1);
+    let made: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+    let gives: Arc<Mutex<Option<SourceHandle<u32>>>> = made.clone();
+    node!(|page| {
+        let shown: u32 = *page.get();
+        let slow: SourceHandle<u32> = node!(async {
+            std::future::pending::<()>().await;
+            *shown
+        });
+        *gives.lock().unwrap() = Some(slow);
+    });
+    until(|| made.lock().unwrap().is_some()).await;
+    let slow: SourceHandle<u32> = made.lock().unwrap().take().unwrap();
+    node!(|slow| _ = *slow.get());
+    drop(slow);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
+    page.set(2);
+    until(|| made.lock().unwrap().take().is_some()).await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "the page, its maker, and what that made last");
+}
+
 /// A page disposed of leaves its effect behind as one that is culled does.
 #[lithia::test]
 async fn an_effect_lives_on_once_its_maker_is_disposed_of() {

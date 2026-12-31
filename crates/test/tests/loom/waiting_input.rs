@@ -9,9 +9,9 @@ use super::*;
 use std::sync::Mutex as StdMutex;
 
 /// What bodies noted, in order.
-type Notes = std::sync::Arc<StdMutex<Vec<u32>>>;
+pub(super) type Notes = std::sync::Arc<StdMutex<Vec<u32>>>;
 
-fn all(notes: &Notes) -> Vec<u32> {
+pub(super) fn all(notes: &Notes) -> Vec<u32> {
     notes.lock().unwrap().clone()
 }
 

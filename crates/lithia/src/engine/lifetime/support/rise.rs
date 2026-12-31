@@ -20,7 +20,7 @@ use crate::engine::sync::seq_cst_handshake;
 /// Counts `count` more anchors in `lifetime`, `node`'s, and returns once the node and what lags below it are in line
 /// (spec §10.1).
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    // The first settles a node in line too: kept until it comes to rest alone, it may owe a run (spec §7.2).
+    // The first settles a node in line too: it may owe a run, or be just about to be marked (spec §7.2, §10.1).
     if lifetime.anchors.fetch_add(count, Ordering::SeqCst) == 0 || !is_in_line(lifetime) {
         rise(&[node()]);
     }

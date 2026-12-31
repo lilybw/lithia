@@ -130,6 +130,8 @@ pub(crate) struct AfterUnlock {
     /// Nodes that lost a parent or end with their next emission, and may have come to rest, looked at before the windows
     /// close.
     pub(super) may_rest: Vec<NodeRef>,
+    /// The node whose last emission the step delivers, which ends after it.
+    pub(super) ends: Option<NodeRef>,
 }
 
 impl AfterUnlock {
@@ -182,6 +184,7 @@ impl AfterUnlock {
             cut_rerun_windows,
             stabilized,
             may_rest,
+            ends,
         }: &AfterUnlock = self;
         releases.is_empty()
             && spawns.is_empty()
@@ -191,6 +194,7 @@ impl AfterUnlock {
             && diags.is_empty()
             && drop_after_unlock.is_empty()
             && may_rest.is_empty()
+            && ends.is_none()
             && released.is_empty()
             && resumes.is_empty()
             && child_window_reruns.is_empty()
@@ -278,6 +282,9 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
     std::mem::take(&mut work.dropped_loads).wake();
     for node in std::mem::take(&mut work.may_rest) {
         last_item::come_to_rest(&node);
+    }
+    if let Some(node) = work.ends.take() {
+        ending::end_after_last_emission(&node);
     }
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();

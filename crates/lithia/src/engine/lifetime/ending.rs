@@ -39,7 +39,7 @@ pub(crate) fn is_marked(lifetime: &Lifetime) -> bool {
     flags_of(lifetime) & ENDS_WITH_NEXT_EMISSION != 0
 }
 
-/// Whether the node's last emission is on its way to its children: no run of it starts.
+/// Whether the node's last emission is on its way to its children, or its time is over: it takes no owed run.
 #[inline]
 pub(crate) fn last_emission_is_out(lifetime: &Lifetime) -> bool {
     flags_of(lifetime) & LAST_EMISSION_OUT != 0
@@ -108,18 +108,18 @@ pub(crate) fn time_ends_at(node: &NodeRef) -> Option<Instant> {
         .map(|due: &mut LastEmissionDue| *due.ends_at.get_or_insert_with(|| Instant::now() + TIME_FOR_LAST_EMISSION))
 }
 
-/// Ends the time of `node`, if it is still marked, which is returned: no run of it starts, and it ends as this poll of its
-/// work does. A rise that lifts the mark before that finds that it owes a run, for the one that was stopped.
+/// Ends the time of `node`, if it is still marked and no last emission is out, which is returned: the caller
+/// ends it once this poll of its work is over. A rise that lifts the mark before that finds that it owes a run.
 pub(crate) fn time_is_over(node: &NodeRef) -> bool {
     let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-    let is_marked: bool = is_marked(node.lifetime());
-    if is_marked {
+    let is_over: bool = flags_of(node.lifetime()) & MARKS == ENDS_WITH_NEXT_EMISSION;
+    if is_over {
         node.lifetime().support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst);
         if let Some(runs) = sched.run_state_mut() {
             runs.owes_a_run = true;
         }
     }
-    is_marked
+    is_over
 }
 
 /// What of a node's work is under way: each task keeps the time of a marked node, so it is told of the mark.
@@ -149,8 +149,8 @@ impl WorkUnderWay {
     }
 }
 
-/// `run` of `node`, locked as `sched`, ended or gave the node a value of its own, through `landing` if a load brought it:
-/// whether that is its last emission. The caller delivers it, then calls `end_if_last_emission_is_out`.
+/// `run` of `node`, locked as `sched`, ended or gave the node a value of its own, through `landing` if a load brought it: marks
+/// that as its last emission if it is, which is returned. The caller, and no other, ends the node once it has delivered it.
 pub(crate) fn note_emission(
     node: &dyn AnyNode,
     sched: &SchedulingState,
@@ -165,11 +165,9 @@ pub(crate) fn note_emission(
     let had_read_it: bool = run.is_some_and(|run: RunId| run >= due.from_run);
     let a_later_one_is_due =
         || sched.next_run_is_due(node) || sched.run_slot().is_some_and(|in_flight: &RunSlot| Some(in_flight.id) != run);
-    let is_last: bool = !sched.awaits_a_load(node, landing, run) && (had_read_it || !a_later_one_is_due());
-    if is_last {
-        node.lifetime().support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst);
-    }
-    is_last
+    !sched.awaits_a_load(node, landing, run)
+        && (had_read_it || !a_later_one_is_due())
+        && node.lifetime().support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst) & LAST_EMISSION_OUT == 0
 }
 
 /// Has an async source, made outside any body, count as an edge into itself until its block ends (spec §10.1).
@@ -205,16 +203,13 @@ pub(super) fn settle_at_rest(node: &NodeRef) {
         settle_later(node.clone());
     }
     if ends {
-        end_if_last_emission_is_out(node);
+        end_after_last_emission(node);
     }
 }
 
-/// Ends `node` if its last emission is out and nothing reaches it yet: support lets go of it, and it is a constant from here
-/// on. Called once that emission is delivered, with no lock held.
-pub(crate) fn end_if_last_emission_is_out(node: &NodeRef) {
-    if !last_emission_is_out(node.lifetime()) {
-        return;
-    }
+/// Ends `node`, whose last emission is delivered, unless something reaches it again: support lets go of it, and it is a
+/// constant from here on. Called by who marked that emission as out, with no lock held.
+pub(crate) fn end_after_last_emission(node: &NodeRef) {
     let _op: Operation = op::enter();
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     let mut reached: Vec<NodeRef> = Vec::new();

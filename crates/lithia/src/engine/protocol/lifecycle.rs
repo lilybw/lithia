@@ -106,9 +106,7 @@ pub(crate) fn start_run(
                 // Every entry it was queued for has left.
             } else if node.visible_state().is_ghost() {
                 close_served(node, sched, served, work);
-            } else if ending::last_emission_is_out(node.lifetime())
-                || (standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched))
-            {
+            } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {
                 // Let go of, and kept alive only by a task that runs it or ends its run, or by a reader not kept yet:
                 // it owes this run, as after a failure, to what reaches it again (spec §7.2, Creator order).
                 let runs: &mut RunSchedule = sched.body_run_state();
@@ -274,13 +272,14 @@ pub(crate) fn after_poll(
                 // a load under way; a run superseded meanwhile, or a block a keyed refresh replaced, leaves its
                 // successor to show either (spec §7.6).
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
-                    let goes_on: bool = matches!(outcome, PollOutcome::Suspended { .. });
-                    let is_last: bool = (own_value || !goes_on)
-                        && ending::note_emission(node.as_node(), &guard, Some(control.id()), None);
+                    if (own_value || !matches!(outcome, PollOutcome::Suspended { .. }))
+                        && ending::note_emission(node.as_node(), &guard, Some(control.id()), None)
+                    {
+                        work.ends = Some(node.clone());
+                    }
                     match &outcome {
-                        PollOutcome::Suspended { .. } if !is_last => node.visible_state().show_pending(),
-                        // The body of a node that ends with this emission goes no further.
-                        PollOutcome::Suspended { .. } | PollOutcome::Ended | PollOutcome::Failed => {
+                        PollOutcome::Suspended { .. } => node.visible_state().show_pending(),
+                        PollOutcome::Ended | PollOutcome::Failed => {
                             dropped = node.visible_state().body_ended(control.id());
                         }
                     }
@@ -426,7 +425,9 @@ pub(crate) fn end_first_poll(
         };
         control.set_first_release_done();
         if !is_overtaken(node.scheduling(), slot.id) {
-            ending::note_emission(node.as_node(), sched, Some(slot.id), None);
+            if ending::note_emission(node.as_node(), sched, Some(slot.id), None) {
+                work.ends = Some(node.clone());
+            }
             work.dropped_loads.append(node.visible_state().body_ended(slot.id));
         }
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).

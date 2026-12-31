@@ -236,7 +236,8 @@ impl<K: NodeValue> RunFuture<K> {
                 RunState::Init | RunState::HandsOver(_) | RunState::Done => Poll::Ready(None),
             });
         // What it emits just as its time is over still counts.
-        if matches!(polled, Ok(PollOutcome::Suspended { .. })) && time.is_over(node, cx) {
+        let time_is_over: bool = matches!(polled, Ok(PollOutcome::Suspended { .. })) && time.is_over(node, cx);
+        if time_is_over {
             if !emits.own_value {
                 crate::engine::diag::stopped_without_last_emission(node.identity().site);
             }
@@ -250,6 +251,9 @@ impl<K: NodeValue> RunFuture<K> {
             stop(state, control);
         }
         closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, &mut work));
+        if time_is_over {
+            ending::end_after_last_emission(node);
+        }
         if ended {
             return (Poll::Ready(()), closes);
         }
@@ -298,7 +302,6 @@ fn end_poll(
         protocol::lifecycle::after_poll(node, control, polled, work)
     }));
     start_tasks(node, tasks);
-    ending::end_if_last_emission_is_out(node);
     closes
 }
 
