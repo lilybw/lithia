@@ -1024,6 +1024,36 @@ fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
     });
 }
 
+/// A node is replaced, as its maker runs again, while another scope's writes wait for the first poll of its load: their
+/// scope settles all the same (spec §7.2, §10.1).
+#[test]
+fn a_node_replaced_while_a_write_waits_for_a_first_poll_settles_it() {
+    check(|| {
+        let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
+            (ModelScope::new(), ModelScope::new(), ModelScope::new());
+        let (n, p, again): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+            scope.batch(|| (node!(1), node!(1), node!(1)));
+        let maker: DerivedHandle<()> = scope.batch(|| {
+            node!(|again| {
+                let _: lithia::Ref<u32> = again.get();
+                let _ = node!(|n, p| (a: u32) {
+                    let both: u32 = *n.get() * 10 + *p.get();
+                    emit { a: async move { both } };
+                });
+            })
+        });
+        scope.flush();
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        third.batch(|| again.set(2));
+        let works: loom::thread::JoinHandle<()> = worker(1);
+        while model::run_one() {}
+        works.join().unwrap();
+        while model::run_one() {}
+        assert!(other.settled() && third.settled(), "nothing is left to wait for");
+        drop((n, p, again, maker));
+    });
+}
+
 /// A node that is to be culled is written to beside the first poll of its load, for which another scope's writes wait: it
 /// runs on that as well, every scope settles, and what looks at it afterwards has it run no more (spec §7.2, §10.1).
 #[test]

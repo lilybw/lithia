@@ -560,7 +560,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control"
         ".scope());\n",
         "        return deliver_after_the_run(node, batch, Stamp::NONE, polled_at, &control.scope());\n",
-        "edge", "what_landed_in_an_output_before_the_disposal_reaches_its_readers",
+        "loom", "the_end_of_its_time_beside_an_emission_to_a_held_output_leaves_its_reader_on_that",
     ),
     FaultInjectionTest(
         "D15", "The loads a block handed to outputs lost where its host-node is disposed of before they start "
@@ -605,7 +605,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/lifetime/last_item.rs",
         "    let is_a_change = |edge: &Edge| edge.sub_node.is_a_value() || !parent.sub_node_is_disposed(edge.sub_node);\n",
         "    let is_a_change = |_: &Edge| true;\n",
-        "edge", "a_reader_of_a_disposed_outputs_state_is_not_kept_for_it",
+        "edge", "a_plain_nodes_state_is_a_parent_and_its_value_readers_never_rerun_for_it",
     ),
     FaultInjectionTest(
         "D21", "A keyed node of parents that change no more left open as its creator lets go of it (spec §10.1, Keyed "
@@ -1441,7 +1441,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/lifetime/teardown.rs",
         "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting) {\n",
         "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting.into_iter().take(0)) {\n",
-        "loom", "a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it",
+        "loom", "a_node_replaced_while_a_write_waits_for_a_first_poll_settles_it",
     ),
     FaultInjectionTest(
         "G68", "What a load's code does losing the owed run it brought as it reached a node, whose value stays behind its "
@@ -1536,7 +1536,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/lifetime/support/counts.rs",
         "    if node.visible_state().is_ghost() {\n        node.lifetime().supporting_writers()\n",
         "    if false {\n        node.lifetime().supporting_writers()\n",
-        "lib", "a_node_that_writes_a_ghosts_living_output_supports_its_readers",
+        "lib", "a_ghost_is_reached_by_no_support_but_that_of_its_writers",
     ),
     FaultInjectionTest(
         "G85", "An output held by its own handle supporting nothing once its host-node is disposed of (spec §10.4)",
