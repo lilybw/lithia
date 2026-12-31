@@ -351,6 +351,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 3.5, 7.6 | `reflow` of a host-node reruns the readers of its own value alone: an output is a node of its own, whose readers it reran too | maintainer |
 | 3.7 | A body that names more than 127 outputs in its emits compiles | review |
 | 3.6, 10.5 | Fixed: a load handed to an output disposed of meanwhile is refused, where nothing would have ended it | review |
+| 7.2, 10.4, 11.4 | Fixed: a host-node disposed of as a write framed what is below it could leave that write's propagation window open for good: a reader of an output, framed once the host-node had settled its entry, waited for a release that had gone by, and `flush` did not return. Framing asks under the reader's lock whether the node above still owes it. The last value a disposed host-node emitted reaches every reader of its outputs that live on; it was lost where another reader was being linked meanwhile | loom |
 
 ## 0.4.0
 
