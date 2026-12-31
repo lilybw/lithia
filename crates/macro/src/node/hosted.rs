@@ -736,8 +736,8 @@ pub(super) fn expand_source_host(
     let written: Vec<syn::Stmt> = body.stmts.clone();
     let never: HashSet<String> = never_pending(&written);
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
-    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
-    let load_names: Option<LoadNames<'_>> = key.map(|_: &KeyArg| LoadNames::of(block, &names));
+    let Analysis { compared, .. }: Analysis = analyse_block(block);
+    let load_names: Option<LoadNames<'_>> = key.map(|_: &KeyArg| LoadNames::of(block, &compared));
     let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
     lower.load_names = load_names.as_ref();
     lower.visit_block_mut(&mut body);
@@ -815,7 +815,7 @@ pub(super) fn expand_source_host(
     let creation: Creation<'_> = Creation {
         site,
         dependencies: TokenStream::new(),
-        detectors: detectors(&names, self_class.is_some(), &evaluated),
+        detectors: detectors(&compared, true),
         body: RunsBody::InTheCall,
         outputs: has_outputs.then_some(outputs),
         create,

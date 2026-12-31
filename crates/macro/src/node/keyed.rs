@@ -3,8 +3,6 @@
 
 //! The `key` option and the change detectors a keyed creation compares (spec §4.7).
 
-use std::collections::HashSet;
-
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
@@ -14,6 +12,7 @@ use lithia_parsing::hosted::OutputSpec;
 
 use super::derived::param_ident;
 use super::hosted::out_token;
+use crate::captures::FieldPath;
 
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
 pub(super) enum KeyArg {
@@ -110,18 +109,16 @@ fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> Token
     }
 }
 
-/// Binds what every capture of a keyed node, `self` included, is compared by, as `__lithia_inputs`; `evaluated` are
-/// those whose value its maker's own code uses, where the node has no body (spec §4.7).
-pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
+/// Binds what the captures of a keyed node are compared by, as `__lithia_inputs`; `in_the_call` where its maker's own
+/// code evaluates it, so that a node it reads there counts by its value (spec §4.7).
+pub(super) fn detectors(compared: &[(FieldPath, bool)], in_the_call: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let captured = names.iter().map(|name: &Ident| (quote!(#name), evaluated.contains(&name.to_string())));
-    let own: Option<(TokenStream, bool)> = uses_self.then(|| (quote!(self), evaluated.contains("self")));
-    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = captured
-        .chain(own)
+    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = compared
+        .iter()
         .enumerate()
-        .map(|(index, (value, by_value)): (usize, (TokenStream, bool))| {
+        .map(|(index, (path, evaluated)): (usize, &(FieldPath, bool))| {
             let probe: Ident = format_ident!("__lithia_p{}", index);
-            let binding: TokenStream = detector_binding(&probe, value, by_value);
+            let binding: TokenStream = detector_binding(&probe, quote!(#(#path).*), in_the_call && *evaluated);
             (probe, binding)
         })
         .unzip();

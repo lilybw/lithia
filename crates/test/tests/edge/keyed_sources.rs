@@ -469,6 +469,111 @@ async fn a_load_follows_what_its_block_makes_it_from() {
     assert_eq!(held_by(&made).await, [20; 16]);
 }
 
+/// What the pieces of an app reach through one struct, which can't be compared: neither can its `client`.
+#[derive(Clone)]
+struct App {
+    user: User,
+    page: SourceHandle<u32>,
+    shown: SourceHandle<u32>,
+    client: Client,
+}
+
+#[derive(Clone)]
+struct User {
+    id: u32,
+}
+
+#[derive(Clone)]
+struct Client;
+
+impl Client {
+    fn note(&self) {}
+}
+
+impl App {
+    fn card(&self) -> SourceHandle<u32> {
+        node!((a) { self.shown.set(self.user.id); emit { a: load_page(Page(self.user.id)) } }, { key: "self" })
+            .a
+            .clone()
+    }
+}
+
+/// A maker that gives what `pieces` makes of an `App` of its own each time it runs: for a new id, page or `y`.
+fn maker_of<T: Default + Send + Sync + 'static>(
+    pieces: impl Fn(App) -> T + Send + Sync + 'static,
+) -> (DerivedHandle<T>, [SourceHandle<u32>; 3]) {
+    let [id, page, y, shown]: [SourceHandle<u32>; 4] = std::array::from_fn(|_: usize| node!(1));
+    let maker: DerivedHandle<T> = node!(|id, page, y| {
+        let _ = (page.get(), y.get());
+        pieces(App { user: User { id: *id.get() }, page: page.clone(), shown: shown.clone(), client: Client })
+    });
+    (maker, [id, page, y])
+}
+
+/// Of a struct a load names the fields it uses, `self`'s too: another that changed or can't be compared starts no load.
+#[lithia::test]
+async fn a_load_goes_by_the_fields_that_its_expression_names() {
+    let (maker, [id, page, y]): (DerivedHandle<Vec<SourceHandle<u32>>>, [SourceHandle<u32>; 3]) =
+        maker_of(|app: App| {
+            let two = node!(
+                (of_user, of_page) {
+                    app.client.note();
+                    emit { of_user: load_page(Page(app.user.id)), of_page: load_page(Page(*app.page.get())) };
+                },
+                { key: 0u8 }
+            );
+            let whole: App = app.clone();
+            let passed_on = node!((a) { emit { a: load_page(page_of(&whole)) } }, { key: 1u8 });
+            vec![app.card(), two.of_user.clone(), two.of_page.clone(), passed_on.a.clone()]
+        });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!(held_by(&made).await, [10; 4]);
+    for (changed, held) in [(&y, [9, 9, 9, 10]), (&page, [9, 9, 20, 20]), (&id, [20, 20, 9, 20])] {
+        made.iter().for_each(|node: &SourceHandle<u32>| node.set(9));
+        changed.set(2);
+        lithia::flush().await;
+        assert_eq!(held_by(&made).await, held);
+    }
+}
+
+fn page_of(app: &App) -> Page {
+    Page(*app.page.get())
+}
+
+/// A keyed derived node and a keyed async block, once made.
+type Pieces = Option<(DerivedHandle<u32>, SourceHandle<u32>)>;
+
+/// A keyed derived node and an async block that use fields of a struct start over as one of those changes.
+#[lithia::test]
+async fn a_keyed_body_goes_by_the_fields_that_it_uses() {
+    let runs: Arc<[AtomicU32; 2]> = Arc::default();
+    let counted: Arc<[AtomicU32; 2]> = Arc::clone(&runs);
+    let (maker, [id, _, y]): (DerivedHandle<Pieces>, [SourceHandle<u32>; 3]) = maker_of(move |app: App| {
+        let page: SourceHandle<u32> = app.page.clone();
+        let runs: Arc<[AtomicU32; 2]> = Arc::clone(&counted);
+        let derived: DerivedHandle<u32> = node!(
+            |page| { runs[0].fetch_add(1, Ordering::SeqCst); app.user.id * 10 + *page.get() },
+            { key: 0u8 }
+        );
+        let loaded: SourceHandle<u32> = node!(
+            async { runs[1].fetch_add(1, Ordering::SeqCst); load_page(Page(app.user.id)).await },
+            { key: 1u8 }
+        );
+        Some((derived, loaded))
+    });
+    for (changed, held, ran) in [(&y, 11, 1), (&id, 21, 2)] {
+        lithia::flush().await;
+        changed.set(2);
+        lithia::testing::settled(&maker).await;
+        let (derived, loaded): (DerivedHandle<u32>, SourceHandle<u32>) = (*maker.get()).clone().expect("made");
+        lithia::testing::settled(&derived).await;
+        lithia::testing::settled(&loaded).await;
+        assert_eq!((*derived.get(), *loaded.get()), (held, held / 10 * 10));
+        assert_eq!(runs.each_ref().map(|runs: &AtomicU32| runs.load(Ordering::SeqCst)), [ran, ran]);
+    }
+}
+
 /// Two places in the code give two loads, though neither names what decides between them.
 #[lithia::test]
 async fn a_load_from_another_place_in_the_code_starts() {

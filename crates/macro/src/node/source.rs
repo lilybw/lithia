@@ -3,8 +3,6 @@
 
 //! Source nodes: of a value, a function or a future, keyed or not, and of an async block (spec §3.1, §4.7).
 
-use std::collections::HashSet;
-
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
@@ -55,9 +53,9 @@ pub(super) fn expand_async_source(
         await_returned_futures(&mut returned, None, holds, true);
         body = syn::Block { brace_token: block.block.brace_token, stmts: body_stmts(&returned) };
     }
-    let Analysis { names, classes, self_class, .. }: Analysis = analyse_block(&block.block);
+    let Analysis { names, classes, self_class, compared }: Analysis = analyse_block(&block.block);
     // The block is a body of its own, so a handle it reads without a dependency is left untracked (spec §4.7).
-    let probed: TokenStream = detectors(&names, self_class.is_some(), &HashSet::new());
+    let probed: TokenStream = detectors(&compared, false);
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
     let uses_self: bool = self_class.is_some();
     let takes: Vec<TokenStream> = names
@@ -182,9 +180,8 @@ pub(super) fn expand_source(
     match key {
         _ if probe.is_none() => {
             // No load, so what it captures decides nothing.
-            let found: Option<TokenStream> = key.map(|key: &KeyArg| {
-                looked_up_first(key, binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
-            });
+            let found: Option<TokenStream> =
+                key.map(|key: &KeyArg| looked_up_first(key, binding, &detectors(&[], false), &quote!(&[])));
             let made: TokenStream = source_of(&unparen_one(value).to_token_stream(), options, &quote!(()));
             quote! {{
                 #site
@@ -194,9 +191,7 @@ pub(super) fn expand_source(
         }
         _ => {
             let found: Option<TokenStream> = key.map(|key: &KeyArg| {
-                let Analysis { names, self_class, evaluated, .. }: Analysis = analyse(value);
-                let probed: TokenStream = detectors(&names, self_class.is_some(), &evaluated);
-                looked_up_first(key, binding, &probed, &quote!(&[]))
+                looked_up_first(key, binding, &detectors(&analyse(value).compared, true), &quote!(&[]))
             });
             let init_arg: TokenStream = match &resolved.init {
                 Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),

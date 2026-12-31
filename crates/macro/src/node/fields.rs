@@ -4,8 +4,6 @@
 //! Nodes of fields: each field of `node!(x: 1, y: 2)` is a node of its own, as `node!(1)` and `node!(2)` are, beside one
 //! of `()` for the whole (spec §3.7).
 
-use std::collections::HashSet;
-
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
@@ -108,7 +106,7 @@ fn host_of_fields(keyed: bool, chains: &OptionChains) -> TokenStream {
     let name: Ident = shared_key();
     let found: Option<TokenStream> = keyed.then(|| {
         let key: KeyArg = KeyArg::Shared(syn::parse_quote!(#name));
-        looked_up_first(&key, &chains.binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
+        looked_up_first(&key, &chains.binding, &detectors(&[], false), &quote!(&[]))
     });
     let made: TokenStream = source_of(&quote!(()), &chains.creation, &quote!(()));
     quote!({ #found #made })

@@ -28,7 +28,7 @@ use super::reads::DerefReads;
 use super::returned::{await_returned_futures, names_a_constructor};
 use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits_expr, typed_future};
-use crate::captures::{CaptureClass, RewriteSelf};
+use crate::captures::{CaptureClass, FieldPath, RewriteSelf};
 
 /// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b`,
 /// `b.c`, or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
@@ -144,6 +144,7 @@ struct AnalysedBody {
     captured: Vec<Ident>,
     classes: Vec<CaptureClass>,
     self_class: Option<CaptureClass>,
+    compared: Vec<(FieldPath, bool)>,
 }
 
 /// The closure of `|a| compute` as `|a| { emit { node: compute }; }`, which calls the function (spec §3.1); none where
@@ -204,7 +205,7 @@ fn body(
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let held: bool = holds.is_some() || host.is_some();
     let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node })?;
-    let Analysis { names: captured, classes, self_class, .. }: Analysis = analyse(&written);
+    let Analysis { names: captured, classes, self_class, compared }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
@@ -233,7 +234,7 @@ fn body(
         // As a statement, so that `match n { … } + 2` keeps its operator.
         _ => syn::Stmt::Expr(body, None).to_token_stream(),
     };
-    Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, captured, classes, self_class })
+    Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, captured, classes, self_class, compared })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -255,7 +256,7 @@ pub(super) fn expand_derived(
     let closure: &ExprClosure = named.as_ref().unwrap_or(closure);
     let body: AnalysedBody = body(closure, &deps, paths, host, holds, outputs, target)?;
     let uses_self: bool = body.self_class.is_some();
-    let probed: TokenStream = detectors(&body.captured, uses_self, &HashSet::new());
+    let probed: TokenStream = detectors(&body.compared, false);
     let takes: Vec<TokenStream> = body
         .captured
         .iter()
