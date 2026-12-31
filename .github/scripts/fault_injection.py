@@ -554,13 +554,13 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "a_second_child_made_before_the_disposal_ends_runs_on_the_last_value",
     ),
     FaultInjectionTest(
-        "D14", "What a body emitted before its host-node was disposed of kept from the outputs' readers (spec "
-        "§10.5)",
+        "D14", "What a body emitted just before its host-node ended kept from the outputs' readers (spec "
+        "§10.1, §10.5)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control"
         ".scope());\n",
         "        return deliver_after_the_run(node, batch, Stamp::NONE, polled_at, &control.scope());\n",
-        "loom", "the_end_of_its_time_beside_an_emission_to_a_held_output_leaves_its_reader_on_that",
+        "loom", "the_end_of_its_time_beside_an_emission_to_an_output_leaves_a_held_reader_on_that",
     ),
     FaultInjectionTest(
         "D15", "The loads a block handed to outputs lost where its host-node is disposed of before they start "

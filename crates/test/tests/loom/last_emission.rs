@@ -334,17 +334,23 @@ fn a_reader_that_comes_back_as_the_time_ends_finds_a_node_that_runs_or_none() {
     });
 }
 
-/// The time of a node is over, for a load that hangs, as a run of it emits to an output that is held: what reads that sees
-/// what it shows.
+/// The time of a node is over, for a load that hangs, as a run of it emits to an output: a held reader of that
+/// sees what it shows.
 #[test]
-fn the_end_of_its_time_beside_an_emission_to_a_held_output_leaves_its_reader_on_that() {
+fn the_end_of_its_time_beside_an_emission_to_an_output_leaves_a_held_reader_on_that() {
     check(|| {
         lithia::testing::no_time_for_last_emissions();
         let scope: ModelScope = ModelScope::new();
-        let seen: std::sync::Arc<std::sync::atomic::AtomicUsize> = std::sync::Arc::default();
-        let sees: std::sync::Arc<std::sync::atomic::AtomicUsize> = seen.clone();
-        let (n, price, y): (SourceHandle<usize>, SourceHandle<usize>, DerivedHandle<usize>) = scope.batch(|| {
-            let (n, price): (SourceHandle<usize>, SourceHandle<usize>) = (node!(1), node!(1).scoped());
+        let shows: std::sync::Arc<std::sync::atomic::AtomicUsize> = std::sync::Arc::default();
+        let looks: std::sync::Arc<std::sync::atomic::AtomicUsize> = shows.clone();
+        let (n, price, look, sees): (
+            SourceHandle<usize>,
+            SourceHandle<usize>,
+            SourceHandle<usize>,
+            DerivedHandle<usize>,
+        ) = scope.batch(|| {
+            let (n, price, look): (SourceHandle<usize>, SourceHandle<usize>, SourceHandle<usize>) =
+                (node!(1), node!(1).scoped(), node!(1));
             let host = node!(|n, price| (y: usize, hangs: usize) {
                 if *n.get() == *price.get() {
                     emit { hangs: std::future::pending::<usize>() };
@@ -352,20 +358,28 @@ fn the_end_of_its_time_beside_an_emission_to_a_held_output_leaves_its_reader_on_
                 emit { y: *n.get() };
             });
             let y: DerivedHandle<usize> = host.y.clone();
-            node!(|y| sees.store(*y.get(), Ordering::SeqCst));
-            (n, price, y)
+            let sees: DerivedHandle<usize> = node!(|y| *y.get());
+            // Holds nothing of `y`, which it only looks at.
+            let asked: SourceHandle<usize> = look.clone();
+            node!(move |asked| {
+                let _: lithia::Ref<usize> = asked.get();
+                looks.store(*y.get(), Ordering::SeqCst);
+            });
+            (n, price, look, sees)
         });
         scope.flush();
-        scope.batch(|| n.set(2));
         drop(price);
-        let works: loom::thread::JoinHandle<()> = loom::thread::spawn(|| {
+        let ends: loom::thread::JoinHandle<()> = loom::thread::spawn(|| {
             let _: bool = model::run_one();
         });
+        scope.batch(|| n.set(2));
         let _: bool = model::run_one();
-        works.join().unwrap();
+        ends.join().unwrap();
         scope.flush();
-        assert_eq!(seen.load(Ordering::SeqCst), *y.get());
-        drop((n, y));
+        scope.batch(|| look.set(2));
+        scope.flush();
+        assert_eq!(*sees.get(), shows.load(Ordering::SeqCst));
+        drop((n, look, sees));
         scope.flush();
         assert_eq!(scope.live(), 0);
     });
