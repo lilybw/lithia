@@ -67,15 +67,12 @@ impl Load {
             let (scope, held): &(Arc<Scope>, Mutex<Option<HoldsNodesForNow>>) = &self.stopped;
             *held.lock() = Some(HoldsNodesForNow::of(scope));
         }
-        self.wake();
+        self.waker().into_iter().for_each(Waker::wake);
     }
 
-    /// Wakes its task, if that was polled before; called with no lock held.
-    pub(crate) fn wake(&self) {
-        let waker: Option<Waker> = self.waker.lock().clone();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+    /// Its task's waker, if that was polled before.
+    pub(crate) fn waker(&self) -> Option<Waker> {
+        self.waker.lock().clone()
     }
 }
 

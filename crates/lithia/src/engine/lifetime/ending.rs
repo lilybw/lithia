@@ -6,10 +6,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-#[cfg(not(lithia_loom))]
+use std::task::Waker;
 use std::time::Duration;
 
-#[cfg(not(lithia_loom))]
 use tokio::time::Instant;
 
 use crate::engine::graph::ids::RunId;
@@ -28,7 +27,6 @@ use crate::engine::lifetime::support::flags::{
     BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
 };
 use crate::engine::protocol;
-use crate::engine::run::control::RunControl;
 use crate::engine::sync::AtomicU32;
 
 /// Both marks of a last emission.
@@ -88,12 +86,14 @@ pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bo
 }
 
 /// How long a node that is to be culled may go on without an emission.
-#[cfg(not(lithia_loom))]
 const TIME_FOR_LAST_EMISSION: Duration = Duration::from_secs(10);
 
 /// When the time of `node` for its last emission is over, which begins now if it has not yet; none if it is not marked.
-#[cfg(not(lithia_loom))]
 pub(crate) fn time_ends_at(node: &NodeRef) -> Option<Instant> {
+    // Asked at each poll that suspends, so without the lock where it can be: whoever marks the node wakes its tasks.
+    if !is_marked(node.lifetime()) {
+        return None;
+    }
     let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
     is_marked(node.lifetime())
         .then(|| **sched.last_emission_due_by.get_or_insert_with(|| Box::new(Instant::now() + TIME_FOR_LAST_EMISSION)))
@@ -106,31 +106,13 @@ pub(crate) fn time_is_over(node: &NodeRef) -> bool {
     mark_last_emission_out(node.lifetime())
 }
 
-/// What of a node's work is under way: each task keeps the time of a marked node, so it is told of the mark.
-#[derive(Default)]
-pub(super) struct WorkUnderWay {
-    run: Option<Arc<RunControl>>,
-    loads: Vec<Arc<Load>>,
-}
-
-impl WorkUnderWay {
-    /// That of `node`, locked as `sched`.
-    pub(super) fn of(node: &dyn AnyNode, sched: &SchedulingState) -> WorkUnderWay {
-        let run: Option<Arc<RunControl>> = sched.run_slot().map(|slot: &RunSlot| slot.control.clone());
-        let mut loads: Vec<Arc<Load>> = Vec::new();
-        node.every_visible_state().for_each(|visible: &VisibleState| visible.list_loads_under_way(&mut loads));
-        WorkUnderWay { run, loads }
-    }
-
-    /// Has each task look at the mark. With no lock held.
-    pub(super) fn wake(self) {
-        if let Some(run) = self.run {
-            run.wake();
-        }
-        for load in self.loads {
-            load.wake();
-        }
-    }
+/// The wakers of the tasks at work for `node`, locked as `sched`: each keeps the time of a marked node, so it is woken, with no
+/// lock held, to look at the mark.
+pub(super) fn wakers_of_its_work(node: &dyn AnyNode, sched: &SchedulingState) -> Vec<Waker> {
+    let mut loads: Vec<Arc<Load>> = Vec::new();
+    node.every_visible_state().for_each(|visible: &VisibleState| visible.list_loads_under_way(&mut loads));
+    let run: Option<Waker> = sched.run_slot().and_then(|slot: &RunSlot| slot.control.waker());
+    run.into_iter().chain(loads.iter().filter_map(|load: &Arc<Load>| load.waker())).collect()
 }
 
 /// `run` of `node`, locked as `sched`, ended or gave the node a value of its own, through `landing` if a load brought it: marks

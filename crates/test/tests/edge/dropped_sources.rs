@@ -83,20 +83,55 @@ async fn a_set_in_a_body_is_delivered_though_the_last_handle_dropped() {
     }
 }
 
-/// A task that panics after `price.set(5); drop(price)` keeps neither of them.
+/// The `5` of `price.set(5); drop(price)` arrives though the task, or the body, that wrote it panics after it (spec §6.2).
 #[lithia::test]
-async fn a_set_goes_with_the_task_that_panics() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let price: SourceHandle<u32> = node!(1);
-    let seen: Seen = seen_of(&price);
-    until(|| values(&seen) == [1]).await;
-    let task: tokio::task::JoinHandle<()> = tokio::spawn(lithia::task::scope(async move {
-        price.set(5);
-        drop(price);
-        panic!("after a set");
-    }));
-    assert!(task.await.is_err());
-    until_live(base).await;
+async fn a_set_arrives_though_its_task_or_body_panics_after_it() {
+    for in_body in [false, true] {
+        let base: usize = lithia::testing::live_nodes().await;
+        let price: SourceHandle<u32> = node!(1);
+        let seen: Seen = seen_of(&price);
+        until(|| values(&seen) == [1]).await;
+        let only: Mutex<Option<SourceHandle<u32>>> = Mutex::new(Some(price));
+        let sets_and_panics = move || {
+            let price: SourceHandle<u32> = only.lock().unwrap().take().unwrap();
+            price.set(5);
+            drop(price);
+            panic!("after a set");
+        };
+        if in_body {
+            let starts: SourceHandle<u32> = node!(1);
+            node!(move |starts| {
+                let _: u32 = *starts.get();
+                sets_and_panics();
+            });
+        } else {
+            let task: tokio::task::JoinHandle<()> = tokio::spawn(lithia::task::scope(async move { sets_and_panics() }));
+            assert!(task.await.is_err());
+        }
+        until(|| values(&seen) == [1, 5]).await;
+        until_live(base).await;
+    }
+}
+
+/// `x.set(5); drop(x)` reaches the reader of a scoped output though another output keeps the host-node, in a batch too.
+#[lithia::test]
+async fn a_scoped_output_let_go_of_with_a_change_still_reaches_its_reader() {
+    for in_batch in [true, false] {
+        let n: SourceHandle<u32> = node!(1);
+        let host = node!((x: u32, y: u32) {});
+        lithia::flush().await;
+        let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
+        drop((host, n));
+        let seen: Seen = seen_of(&x);
+        until(|| values(&seen) == [0]).await;
+        if in_batch {
+            x.set(5);
+            drop(x);
+        } else {
+            std::thread::spawn(move || (x.set(5), drop(x))).join().unwrap();
+        }
+        until(|| values(&seen) == [0, 5]).await;
+    }
 }
 
 /// `user.load(fetch()); drop(user)`: the load lands, once, and its reader goes with it.
@@ -209,7 +244,7 @@ async fn a_scoped_source_goes_as_its_load_drops_the_last_handle() {
 }
 
 /// `price.set(5); drop(price)`, `price` scoped, with a load it awaits beside: the reader sees 5, and the load goes.
-#[lithia::test]
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_scoped_source_let_go_of_with_a_change_awaits_no_load_after_it() {
     let base: usize = lithia::testing::live_nodes().await;
     let price: SourceHandle<u32> = node!(1).scoped();
@@ -217,8 +252,10 @@ async fn a_scoped_source_let_go_of_with_a_change_awaits_no_load_after_it() {
     until(|| values(&seen) == [1]).await;
     price.set(5);
     price.load(std::future::pending::<u32>());
+    let dropped: tokio::time::Instant = tokio::time::Instant::now();
     drop(price);
     until_live(base).await;
+    assert!(dropped.elapsed() < Duration::from_secs(10), "it was given the time of a last emission");
     assert_eq!(values(&seen), [1, 5]);
 }
 

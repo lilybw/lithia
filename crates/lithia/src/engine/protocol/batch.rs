@@ -7,13 +7,15 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
+use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::lifetime::support;
+use crate::engine::lifetime::handles::{add_outside, drop_outside};
 use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
@@ -28,7 +30,7 @@ pub(crate) struct Deferred {
 
 /// Nodes a batch wrote, each with the stamp it took and the sub-nodes it changed; one is held inline, so
 /// a write from outside lithia, a batch of its own, allocates nothing for it.
-pub(crate) type Changed = smallvec::SmallVec<[(KeptForDelivery, Stamp, SubNodesChanged); 1]>;
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodesChanged); 1]>;
 
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
@@ -36,34 +38,41 @@ pub(crate) struct Batch {
     /// Written source nodes, the stamp each write took and the sub-nodes it changed.
     pub(crate) writes: Changed,
     /// Reflow targets and the stamp each reflow took.
-    pub(crate) reflows: Vec<(KeptForDelivery, Stamp)>,
+    pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// New derived and async source nodes.
     pub(crate) creations: Vec<WeakNodeRef>,
     /// Reclaimed keyed nodes whose captures changed, which rerun.
-    pub(crate) refreshes: Vec<KeptForDelivery>,
+    pub(crate) refreshes: Vec<WeakNodeRef>,
     /// Nodes reached again that owe a run, and the stamp each took as it was.
     pub(crate) owed_runs: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// Nodes that lost a parent, and the newest change of it that each reads: it reruns none that ran on that.
     pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
+    /// The nodes written, reflowed and refreshed above.
+    pub(crate) kept: Kept,
     /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
     pub(crate) held: HeldWindows,
 }
 
-/// A node that a batch changes, held as by a handle until the batch is delivered, or dropped: its last one may go before
+/// A node that a batch changes, held as by a handle until the batch is delivered: its last one may go before
 /// (spec §6.2).
-pub(crate) struct KeptForDelivery(pub(super) NodeRef);
+pub(crate) struct KeptForDelivery(NodeHandle);
+
+/// One is held inline, as one write is.
+type Kept = smallvec::SmallVec<[KeptForDelivery; 1]>;
 
 impl KeptForDelivery {
-    pub(super) fn new(node: &NodeRef) -> KeptForDelivery {
-        support::rise::add_anchors(node.lifetime(), 1, || node.clone());
-        KeptForDelivery(node.clone())
+    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.
+    fn new(node: &NodeRef, output_index: Option<u32>) -> KeptForDelivery {
+        let handle: NodeHandle = NodeHandle { node: node.clone(), output_index, part: HandlePart::Value };
+        add_outside(&handle, 1);
+        KeptForDelivery(handle)
     }
 }
 
 impl Drop for KeptForDelivery {
     fn drop(&mut self) {
-        support::counts::drop_anchor(self.0.lifetime(), || self.0.clone());
+        drop_outside(&self.0);
     }
 }
 
@@ -81,7 +90,7 @@ impl Batch {
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, held }: Batch = more;
+        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept, held }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
         self.creations.extend(creations);
@@ -89,6 +98,7 @@ impl Batch {
         self.owed_runs.extend(owed_runs);
         self.lost_parents.extend(lost_parents);
         self.defers.extend(defers);
+        self.kept.extend(kept);
         self.held.append(held);
     }
 }
@@ -125,11 +135,17 @@ impl Drop for ClosureCreations {
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
-    let write: (KeptForDelivery, Stamp, SubNodesChanged) = (KeptForDelivery::new(node), stamp, sub_nodes);
+    let written = |sub_node: &SubNode| KeptForDelivery::new(node, node.output_of(*sub_node));
+    let kept: Kept = sub_nodes.listed().iter().map(written).collect();
+    let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
+        (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
+        record_in(here.frame, |batch: &mut Batch| {
+            batch.writes.push(write);
+            batch.kept.extend(kept);
+        })
     });
     deliver_detached(detached);
 }
@@ -176,8 +192,11 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
 pub(crate) fn record_refresh(node: &NodeRef) {
-    let refreshed: KeptForDelivery = KeptForDelivery::new(node);
-    record(move |batch: &mut Batch| batch.refreshes.push(refreshed));
+    let (weak, kept): (WeakNodeRef, KeptForDelivery) = (Arc::downgrade(node), KeptForDelivery::new(node, None));
+    record(move |batch: &mut Batch| {
+        batch.refreshes.push(weak);
+        batch.kept.push(kept);
+    });
 }
 
 /// Records the run a node reached again at `stamp` owes (spec §7.2, Creator order).
@@ -200,11 +219,14 @@ pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
-    let reflow: (KeptForDelivery, Stamp) = (KeptForDelivery::new(node), stamp);
+    let kept: KeptForDelivery = KeptForDelivery::new(node, None);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.reflows.push(reflow))
+        record_in(here.frame, |batch: &mut Batch| {
+            batch.reflows.push((Arc::downgrade(node), node.identity().id, stamp));
+            batch.kept.push(kept);
+        })
     });
     deliver_detached(detached);
 }

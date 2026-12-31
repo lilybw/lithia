@@ -247,6 +247,48 @@ fn what_a_body_made_outlives_a_write_beside_its_last_load() {
     });
 }
 
+/// Two readers come back to a node as its last handle drops, the second before it emits: it runs on, whichever thread
+/// settles its support.
+#[test]
+fn a_second_reader_that_comes_before_the_last_emission_holds_a_node_that_runs() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let sums: Notes = Notes::default();
+        let (passes, notes): (Gate, Notes) = (gate.clone(), sums.clone());
+        let (price, follows, slow) = scope.batch(|| {
+            let (price, follows): (SourceHandle<usize>, SourceHandle<usize>) = (node!(0).scoped(), node!(1));
+            let slow: DerivedHandle<usize> = node!(async |price, follows| {
+                let sum: usize = *price.get() + *follows.get();
+                notes.lock().unwrap().push(sum);
+                passes.passed().await;
+                sum
+            });
+            (price, follows, slow)
+        });
+        scope.flush();
+        // Neither holds anything until it is cloned.
+        let (first, second): (StateReader, StateReader) = (slow.node.state(), slow.node.state());
+        drop(price);
+        scope.flush();
+        let comes_first: loom::thread::JoinHandle<(StateReader, StateReader)> =
+            loom::thread::spawn(move || (first.clone(), first));
+        let comes_second: loom::thread::JoinHandle<(StateReader, StateReader)> = loom::thread::spawn(move || {
+            let kept: StateReader = second.clone();
+            gate.open();
+            (kept, second)
+        });
+        drop(slow);
+        let _: bool = model::run_one();
+        let kept: [(StateReader, StateReader); 2] = [comes_first.join().unwrap(), comes_second.join().unwrap()];
+        scope.flush();
+        scope.batch(|| follows.set(6));
+        scope.flush();
+        assert_eq!(all(&sums), [1, 6]);
+        drop((kept, follows));
+    });
+}
+
 /// The time for a last emission is over as the node emits: its reader sees the value or its default, and both are culled.
 #[test]
 fn the_end_of_its_time_beside_the_last_emission_ends_the_node_once() {

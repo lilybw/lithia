@@ -123,8 +123,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "W3", "A written node's release reaching every subscriber it has at release time, not those its framing "
         "counted, the readers of the sub-nodes it changed, so a reader of another sub-node is released too (spec §7.6)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for ((KeptForDelivery(node), stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
-        "        for ((KeptForDelivery(node), stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
         "            let readers: Readers = node.scheduling().readers(&SubNodesChanged::Every);\n",
         "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
     ),
@@ -265,9 +265,27 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "M7", "A batch that changes a node about to end, and leaves it so: it ends on old captures (spec §10.1)",
         "crates/lithia/src/engine/protocol/batch.rs",
-        "        support::rise::add_anchors(node.lifetime(), 1, || node.clone());\n",
+        "        add_outside(&handle, 1);\n",
         "        node.lifetime().anchors.fetch_add(1, std::sync::atomic::Ordering::SeqCst);\n",
         "loom", "a_page_that_runs_beside_the_last_emission_of_its_keyed_node_has_one_that_ran_on_its_captures",
+    ),
+    FaultInjectionTest(
+        "M8", "A mark set on counts read before a reader came back, that met the node unmarked (spec §10.1)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "            if !ending::set_mark(node.as_node(), &mut sched, ends) {\n                break ends;\n            }\n"
+        "            if ends {\n                told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);\n"
+        "            }\n",
+        "            if ending::set_mark(node.as_node(), &mut sched, ends) && ends {\n"
+        "                told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);\n            }\n"
+        "            break ends;\n",
+        "loom", "a_second_reader_that_comes_before_the_last_emission_holds_a_node_that_runs",
+    ),
+    FaultInjectionTest(
+        "M9", "A batch that changes an output and holds its host-node alone (spec §6.2)",
+        "crates/lithia/src/engine/protocol/batch.rs",
+        "KeptForDelivery::new(node, node.output_of(*sub_node));\n",
+        "KeptForDelivery::new(node, node.output_of(*sub_node).filter(|_: &u32| false));\n",
+        "edge", "a_scoped_output_let_go_of_with_a_change_still_reaches_its_reader",
     ),
     FaultInjectionTest(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",

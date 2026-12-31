@@ -6,13 +6,14 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::task::Waker;
 
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
-use crate::engine::lifetime::ending::{self, WorkUnderWay};
+use crate::engine::lifetime::ending;
 use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, INFLIGHT, SUPPORTED};
 use crate::engine::sync::AtomicU64;
@@ -110,21 +111,25 @@ pub(crate) fn settle_later(node: NodeRef) {
 /// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed.
 pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
-    let mut told_of_the_mark: WorkUnderWay = WorkUnderWay::default();
+    let mut told_of_the_mark: Vec<Waker> = Vec::new();
     let (ends, owed): (bool, Option<Stamp>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         let ends: bool = loop {
             let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
             let ends: bool = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
             // Below a scoped node that goes, it blocks its own children once it goes too.
-            if !apply(node, &mut sched, (live || ends, blocks && !ends), reached) {
+            if apply(node, &mut sched, (live || ends, blocks && !ends), reached) {
+                continue;
+            }
+            // Whoever changed a count after it was derived, and met the mark as it was, relies on it: derived again. The mark
+            // changes nothing below: the node was supported, and blocked none of its children, all along.
+            if !ending::set_mark(node.as_node(), &mut sched, ends) {
                 break ends;
             }
+            if ends {
+                told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);
+            }
         };
-        // Lifting the marks changes nothing below: the node was supported, and blocked none of its children, all along.
-        if ending::set_mark(node.as_node(), &mut sched, ends) {
-            told_of_the_mark = WorkUnderWay::of(node.as_node(), &sched);
-        }
         match_self_reference(node, &mut change);
         (ends, take_owed_run(node.as_node(), &mut sched))
     };
@@ -132,7 +137,7 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     if let Some(stamp) = owed {
         crate::engine::protocol::batch::record_owed_run(node, stamp);
     }
-    told_of_the_mark.wake();
+    told_of_the_mark.into_iter().for_each(Waker::wake);
     if ends {
         ending::settle_at_rest(node);
     }
