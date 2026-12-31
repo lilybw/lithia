@@ -43,6 +43,8 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- A body that is held and reflows a node to be culled, whose work hangs, again and again gives that node ten more seconds
+  each time (spec §10.1).
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts

@@ -30,7 +30,7 @@ whose sub-nodes are its struct's fields, and [`types!`] gives such a sub-graph a
 signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
 to exist in, as [`tokio::spawn`](https://docs.rs/tokio/latest/tokio/fn.spawn.html) does; start with
 `#[lithia::main]` or `#[lithia::test]`, which take tokio's own attribute with any of its settings, or
-use lithia from inside any tokio runtime.
+use lithia from inside any tokio runtime that has its timers enabled (`enable_time` or `enable_all`).
 
 # Handles and views
 
