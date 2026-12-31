@@ -1064,8 +1064,9 @@ What the rules need:
   replaced too. A replaced node starts a due run only if a handle, a reader or a capture holds it: neither its task nor
   a parent's last value does.
 - Scoped nodes. The run of one that lost its handles is cancelled. It blocks its readers only as they take what it had
-  written, and a handle on it again blocks nothing. What a maker that lives made below it leaves that maker: kept, it would
-  be found by its key, and follow nothing. A reader at work as it is blocked goes after its next emission, so
+  written, and a handle on it again blocks nothing, until its last emission is out: from then on it blocks for good,
+  whatever its handles say as it ends, or what is below would follow a constant for ever. What a maker that lives made
+  below it leaves that maker: kept, it would be found by its key, and follow nothing. A reader at work as it is blocked goes after its next emission, so
   the slower path of a diamond may miss the last value.
 
 Undoing each rule (`tla_fault_injection.py`):
