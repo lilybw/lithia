@@ -31,9 +31,19 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
 - `node!(move |s.rate| *s.rate.get() * s.scale)`, where `s` is a struct of your own that holds a handle, does not compile:
   "`Settings` cannot be read: it is not `Readable`". Leave out `move`, or name the handle first: `let rate = s.rate.clone();`.
-- A keyed block that names a value only after a `:` among a macro's arguments that are no expressions doesn't see it
-  change: `node!((a) { emit { a: post(json!({ "id": id })) } }, { key: 0 })`, whose `id` is a number its maker read,
-  posts the first `id` alone. `let id = id;` as the block's first statement, or `post(json!(…), id)`, names it.
+- A keyed node that names a value only after a key that is no string, among a macro's arguments that are no
+  expressions, doesn't see it change: `node!((a) { emit { a: post(json!({ (name): id })) } }, { key: 0 })`, whose `id`
+  is a number its maker read, posts the first `id` alone. Write the key as a string, or name `id` outside the macro.
+  After a string the name has to be a value: `columns!("id": u32)`, a macro of yours that takes a type there, doesn't
+  compile in a keyed node.
+- A closure's typed parameter that a string key names, inside another macro whose arguments are no expressions, is
+  taken for a name from outside in a keyed node, E0425:
+  `hashmap! { "a" => users.iter().map(|u: &User| json!({ "id": u.id })).collect::<Vec<Value>>() }`. Bind the value by a
+  `let` before that macro.
+- A keyed block that names a value of a type that borrows, other than a `&str` or a slice, doesn't compile, E0521: an
+  `Option<&str>`, a `Cow<'a, str>` or a `Card<'a>`, whose `card.title` doesn't either if `Card` is `PartialEq + Clone`.
+  Take the text out of it before the `node!`, `let title: &str = card.title;`, or own it,
+  `let title = title.map(str::to_owned);`.
 - A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
