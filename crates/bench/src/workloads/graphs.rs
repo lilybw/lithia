@@ -211,7 +211,7 @@ impl Default for FanIn {
     }
 }
 
-/// Sources bound to each other, each by an effect writing its value to all the others: one outside
+/// Scoped sources bound to each other, each by an effect writing its value to all the others: one outside
 /// write reruns the mesh up to n² times. Without a comparator every write propagates.
 pub struct Mesh {
     pub nodes: Vec<SourceHandle<u64>>,
@@ -224,7 +224,7 @@ impl Mesh {
     /// `n` sources holding 0 and their bindings.
     pub fn new(n: usize) -> Mesh {
         let nodes: Vec<SourceHandle<u64>> =
-            (0..n).map(|_: usize| -> SourceHandle<u64> { node!(0u64, { no_equals }) }).collect();
+            (0..n).map(|_: usize| -> SourceHandle<u64> { node!(0u64, { no_equals }).scoped() }).collect();
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let mut bindings: Vec<DerivedHandle<()>> = Vec::new();
         for index in 0..n {

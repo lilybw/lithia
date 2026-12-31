@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The validation cases of spec §13 that race a worker.
+//! The validation cases of spec §13 that race a worker. A model of a write cycle ends it by `dispose` (spec §10.1).
 
 use super::*;
 
@@ -33,6 +33,7 @@ fn case_a_nested_creation() {
             assert_eq!(*callcount.get(), 1);
             assert_eq!(array.get().len(), 1);
             assert!(model::quiet(&array));
+            lithia::dispose(&array);
         });
     });
 }
@@ -83,6 +84,7 @@ fn case_c_clamp_cycle() {
             scope.flush();
             assert_eq!((*x.get(), *runs.get()), (10, 1));
             assert!(model::quiet(&x));
+            lithia::dispose(&x);
         });
     });
 }
@@ -104,6 +106,7 @@ fn case_h_cycle_sibling() {
             scope.flush();
             assert_eq!(*shown.get(), 10);
             assert!(model::quiet(&x));
+            lithia::dispose(&x);
         });
     });
 }
@@ -125,6 +128,7 @@ fn case_m_clamp_through_memo() {
             scope.flush();
             assert_eq!((*x.get(), *doubled.get()), (10, 20));
             assert!(model::quiet(&x));
+            lithia::dispose(&x);
         });
     });
 }
@@ -254,6 +258,7 @@ fn case_p_unconditional_writeback() {
             scope.flush();
             assert_eq!((*x.get(), *doubled.get()), (6, 12));
             assert!(model::quiet(&x));
+            lithia::dispose(&x);
         });
     });
 }
@@ -305,6 +310,7 @@ fn case_t_cut_writer_releases_children() {
             scope.flush();
             assert_eq!(*shown.get(), 1);
             assert!(model::quiet(&x) && model::quiet(&y));
+            lithia::dispose(&x);
         });
     });
 }
@@ -460,6 +466,7 @@ fn case_x_defer_feeds_back_once() {
             });
             scope.flush();
             assert_eq!((*x.get(), *runs.get()), (1, 2));
+            lithia::dispose(&x);
         });
     });
 }

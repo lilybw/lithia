@@ -64,7 +64,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 143, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 178, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -73,9 +73,8 @@ scope's live count.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it. A model that takes hours at 4 with the fast path off stays at 3 there
   (`check_slow_path_up_to`).
-- Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
-  orders trials by age and only the order of ages is compared, and tokens that close together close in
-  propagation window order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: rises walk in an order the graph fixes, and tokens that close together close in propagation
+  window order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
   Flicker suppression's handshake, a phase change against a stabilization's busy mark (spec §7.6), rests

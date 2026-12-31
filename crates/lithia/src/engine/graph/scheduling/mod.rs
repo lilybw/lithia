@@ -11,6 +11,7 @@ mod tests;
 pub(crate) mod waves;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
@@ -23,6 +24,7 @@ use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedL
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::sync::{Mutex, MutexGuard};
 
@@ -101,10 +103,6 @@ pub(crate) struct SchedulingState {
     pub(crate) unframed_writes_allowed: bool,
     /// On a chain root: writes delivered unframed whose propagation windows may still be under way, made by the first.
     pub(crate) waves: Option<Box<UnframedWaves>>,
-    /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
-    pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::trial::Trial>>,
-    /// What a claimed node's settling left for its trial: `crate::engine::lifetime::support::OWED_*`.
-    pub(crate) owed_to_trial: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
     /// Its run state, for a node with a body, made with the node.
@@ -171,18 +169,6 @@ pub(crate) struct CreatorState {
     pub(crate) cut_rerun_windows: PropagationWindows,
 }
 
-/// Creations a creator let go of, by their place in the list a release appended them to; each takes back its
-/// creation edge before the creator's lock is released (`support::edges::creations_lost`, H1 of `Lifetimes.tla`).
-#[must_use = "creations let go of take back their edges under their creator's lock"]
-pub(crate) struct LetGo(std::ops::Range<usize>);
-
-impl LetGo {
-    /// The nodes let go of, in `list`, the list they were appended to.
-    pub(crate) fn of<'a>(&self, list: &'a [NodeRef]) -> &'a [NodeRef] {
-        &list[self.0.clone()]
-    }
-}
-
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
 /// is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
@@ -226,8 +212,6 @@ impl SchedulingState {
             releasing: false,
             unframed_writes_allowed: true,
             waves: None,
-            claim: None,
-            owed_to_trial: 0,
             registered: false,
             run_state: has_body.then(|| Box::new(RunSchedule::new())),
         }
@@ -345,19 +329,11 @@ impl SchedulingState {
     }
 
     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover; the unkeyed ones are let go of.
-    pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
-        let from: usize = out.len();
+    pub(crate) fn take_generation(&mut self, out: &mut Vec<NodeRef>) {
         // Most runs create nothing: no member to mark undecided, nothing to move (spec §10.1).
-        let Some(creations) = self.creations.as_deref() else {
-            return LetGo(from..from);
+        let Some(creations) = self.creations.as_deref_mut() else {
+            return;
         };
-        if creations.generation.is_empty() && creations.keyed_nodes.is_empty() {
-            return LetGo(from..from);
-        }
-        if !creations.generation.is_empty() {
-            self.lose_edges();
-        }
-        let creations: &mut CreatorState = self.creations_mut();
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &creations.generation {
             node.lifetime().set_undecided(true);
@@ -368,19 +344,15 @@ impl SchedulingState {
             node.lifetime().set_undecided(true);
         }
         creations.holdover.merge(keyed);
-        LetGo(from..out.len())
     }
 
     /// Releases everything the node's runs hold into `out`, all of it let go of: generation, keyed nodes and holdover.
-    pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
-        self.lose_edges();
-        let from: usize = out.len();
+    pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) {
         if let Some(creations) = self.creations.as_deref_mut() {
             out.append(&mut creations.generation);
             creations.keyed_nodes.drain_into(out);
             creations.holdover.drain_into(out);
         }
-        LetGo(from..out.len())
     }
 
     /// Every node the node's runs hold.
@@ -391,27 +363,14 @@ impl SchedulingState {
     }
 
     /// Lets go of the holdover's keyed nodes into `out`.
-    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
-        let from: usize = out.len();
-        if self.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.holdover.is_empty()) {
-            self.lose_edges();
-            self.creations_mut().holdover.drain_into(out);
-        }
-        LetGo(from..out.len())
-    }
-
-    /// Records that edges to creations or to an output's readers go: a trial that claimed this node may have counted
-    /// them (spec §10.1).
-    pub(crate) fn lose_edges(&self) {
-        if let Some(trial) = &self.claim {
-            trial.lost_edges();
+    pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
+        if let Some(creations) = self.creations.as_deref_mut() {
+            creations.holdover.drain_into(out);
         }
     }
 
     /// Removes one held node, wherever it is held, and lets go of it.
-    #[must_use = "a creation let go of takes back its edge under its creator's lock"]
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
-        self.lose_edges();
         let creations: &mut CreatorState = self.creations.as_deref_mut()?;
         match creations.generation.iter().position(|member: &NodeRef| member.identity().id == id) {
             Some(at) => Some(creations.generation.swap_remove(at)),
@@ -429,6 +388,23 @@ impl SchedulingState {
             || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
     }
 
+    /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
+    /// may still emit (spec §10.1).
+    pub(crate) fn is_at_work(&self, node: &dyn AnyNode) -> bool {
+        let runs = |runs: &RunSchedule| {
+            runs.run_in_flight.is_some()
+                || !runs.handover.is_empty()
+                || !runs.entries.is_empty()
+                || runs.first_poll_is_due()
+                || runs.owes_a_run
+        };
+        self.queued
+            || self.creation_undelivered
+            || self.run_state().is_some_and(runs)
+            || node.every_visible_state().any(VisibleState::holds_a_load)
+            || node.lifetime().loads_landing.load(Ordering::SeqCst) != 0
+    }
+
     /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that
     /// holds the node.
     #[cfg(any(feature = "test-util", lithia_loom, test))]
@@ -440,10 +416,10 @@ impl SchedulingState {
             || self.run_tasks_holding.any())
     }
 
-    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of.
-    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
+    /// Closes the node to new children, releasing its generation into `out`.
+    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) {
         self.disposed = true;
-        self.release_all(out)
+        self.release_all(out);
     }
 
     /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;

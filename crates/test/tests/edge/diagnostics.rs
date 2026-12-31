@@ -332,7 +332,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
 }
 
 #[lithia::test]
-async fn superseded_runs_and_falls_of_support_report_at_trace() {
+async fn a_superseded_run_reports_at_trace() {
     let _ = events();
     let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
@@ -352,24 +352,6 @@ async fn superseded_runs_and_falls_of_support_report_at_trace() {
         .expect("the superseded run is traced");
     let run: &str = event.text.split("run=").nth(1).unwrap_or_default();
     assert!(run.starts_with(|c: char| c.is_ascii_digit()), "the run counter: {}", event.text);
-
-    const WATCHERS: usize = 23;
-    let hub: SourceHandle<u32> = node!(0);
-    for _ in 0..WATCHERS {
-        node!(|hub| {
-            let _ = hub.get();
-        });
-    }
-    lithia::flush().await;
-    let before: usize = events().lock().unwrap().len();
-    drop(hub); // the last anchor goes: the hub's support falls, and each watcher's with it
-    let _ = lithia::testing::live_nodes().await;
-    let falls: Vec<usize> = events().lock().unwrap()[before..]
-        .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
-        .filter_map(|event: &Captured| event.text.split("falls=").nth(1)?.split(' ').next()?.parse().ok())
-        .collect();
-    assert!(falls.iter().any(|count: &usize| *count > WATCHERS), "falls reported: {falls:?}");
 }
 
 /// The rerun-rate threshold the tests run with, from `.cargo/config.toml`; `None` if another one is set.

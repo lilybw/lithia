@@ -71,6 +71,6 @@ outputs = []
 # tokio with every feature, as lithia-compare runs lithia: `enable_all` then starts the I/O driver too, which
 # changes how workers park. The runner requires it, so its figures are compare's; the benchmarks run without.
 tokio-full = ["tokio/full"]
-# The runner's `--counters`: lithia's trace events about letting go, counted per case, as engines from
+# The runner's `--counters`: lithia's trace events about rises of support, counted per case, as engines from
 # 1.0.0-rc.3 emit them.
 counters = ["dep:tracing", "dep:tracing-subscriber"]

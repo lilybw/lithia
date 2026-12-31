@@ -125,7 +125,7 @@ pub static CASES: [Case; 15] = [
 pub static ENGINE_CASES: [Case; 5] = [
     Case {
         name: "write-loop",
-        what: "Create 1 000 stores of three fields, each with a handle-less synchronizer reading its id: even ones write its name (a path), odd ones its name and, when it differs, its id (a loop); read the names and drop the stores, which lets all of it go.",
+        what: "Create 1 000 stores of three fields, each with a handle-less synchronizer reading its id: even ones write its name (a path), odd ones its name and, when it differs, its id (a loop); read the names, dispose the ids and drop the stores, which lets all of it go.",
         expected: |i: u64| -> u64 { (0..STORES).map(|k: u64| synced(i + k)).sum() },
     },
     Case {

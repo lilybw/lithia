@@ -73,6 +73,11 @@ pub(super) fn capture_take(ident: &Ident, class: &CaptureClass, moved: bool, dep
     if let (CaptureClass::Paths { all, written }, true, false) = (class, moved, dependency) {
         return moved_paths_take(ident, all, written);
     }
+    if let (CaptureClass::Paths { all, written }, true, true) = (class, moved, dependency) {
+        let lithia: TokenStream = crate::krate::lithia_at(ident.span());
+        let edges: TokenStream = path_edges(&quote!(#ident), all, written);
+        return quote_spanned!(ident.span()=> #edges #lithia::__private::move_dep(&#ident, __lithia_paths););
+    }
     if moved {
         // The body moves the value as written; a handle is flagged internal in place, and a
         // dependency through `Readable`, so generic code is flagged too.
@@ -106,27 +111,29 @@ pub(super) fn capture_take(ident: &Ident, class: &CaptureClass, moved: bool, dep
 /// Clones a value used only through field paths: when every path is a handle, the clone
 /// records no edges and each path that may write records its own.
 pub(super) fn path_take(base: &TokenStream, binding: &Ident, all: &[FieldPath], written: &[FieldPath]) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia_at(binding.span());
+    let edges: TokenStream = path_edges(base, all, written);
+    quote_spanned! {binding.span()=>
+        #edges
+        #[allow(unused_variables, clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
+        let #binding = {
+            let __lithia_ro: #lithia::__private::ReadOnly = __lithia_cap.read_only(__lithia_paths);
+            (#base).__lithia_capture()
+        };
+    }
+}
+
+/// Binds `__lithia_paths` to whether every path is a handle, and if so records those that may be written.
+fn path_edges(base: &TokenStream, all: &[FieldPath], written: &[FieldPath]) -> TokenStream {
     // Reached through a reference, as the body reaches them, so a path naming no field is one error.
     let checks: Vec<TokenStream> =
         all.iter().map(|fields: &FieldPath| quote!(&& ((&#base) #(.#fields)*).__lithia_is_handle())).collect();
-    let edges: TokenStream = if written.is_empty() {
-        TokenStream::new()
-    } else {
-        let edges: Vec<TokenStream> =
-            written.iter().map(|fields: &FieldPath| quote!(((&#base) #(.#fields)*).__lithia_field();)).collect();
-        quote!(if __lithia_paths { #(#edges)* })
-    };
-    {
-        let lithia: TokenStream = crate::krate::lithia_at(binding.span());
-        quote_spanned! {binding.span()=>
-            let __lithia_paths: bool = true #(#checks)*;
-            #edges
-            #[allow(unused_variables, clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
-            let #binding = {
-                let __lithia_ro: #lithia::__private::ReadOnly = __lithia_cap.read_only(__lithia_paths);
-                (#base).__lithia_capture()
-            };
-        }
+    let edges: Vec<TokenStream> =
+        written.iter().map(|fields: &FieldPath| quote!(((&#base) #(.#fields)*).__lithia_field();)).collect();
+    let edges: Option<TokenStream> = (!edges.is_empty()).then(|| quote!(if __lithia_paths { #(#edges)* }));
+    quote! {
+        let __lithia_paths: bool = true #(#checks)*;
+        #edges
     }
 }
 
