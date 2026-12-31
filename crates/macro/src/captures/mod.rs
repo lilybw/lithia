@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
+use proc_macro2::{Ident, Spacing, Span, TokenStream, TokenTree};
 use syn::buffer::Cursor;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
@@ -74,6 +74,8 @@ struct Uses {
     written: bool,
     /// Field paths used, each with whether a use of it may write.
     paths: Vec<(FieldPath, bool)>,
+    /// Those of them the code that evaluates the expression uses, other than to write them.
+    evaluated_paths: Vec<FieldPath>,
     /// Used by the code that evaluates the expression, other than to write it.
     evaluated: bool,
 }
@@ -156,7 +158,9 @@ impl CaptureAnalyzer {
     /// Records a use of the field path `base.fields…`; `read` when the use only reads it.
     fn path_use(&mut self, base: &Ident, fields: FieldPath, read: bool) {
         let written: bool = !read || self.opaque > 0;
+        let evaluated: bool = self.unevaluated == 0;
         if let Some(uses) = self.capture(base) {
+            uses.evaluated_paths.extend(evaluated.then(|| fields.clone()));
             match uses.paths.iter_mut().find(|(known, _): &&mut (FieldPath, bool)| *known == fields) {
                 Some((_, was)) => *was |= written,
                 None => uses.paths.push((fields, written)),
@@ -184,10 +188,24 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// The captured names, `self` included, whose value the code evaluating the expression may use.
-    pub(crate) fn evaluated(&self) -> HashSet<String> {
-        let used_there = self.uses.iter().filter(|(_, uses): &(&String, &Uses)| uses.evaluated);
-        used_there.map(|(name, _): (&String, &Uses)| name.clone()).collect()
+    /// What a keyed node compares of what is captured, `self` last, each with whether the code evaluating the expression
+    /// may use its value: a name used only through field paths by those, any other name whole (spec §4.7).
+    pub(crate) fn compared(&self) -> Vec<(FieldPath, bool)> {
+        let own: Option<Ident> = self.uses_self.then(|| Ident::new("self", Span::call_site()));
+        let mut compared: Vec<(FieldPath, bool)> = Vec::new();
+        for name in self.found.iter().chain(&own) {
+            let uses: &Uses = &self.uses[&name.to_string()];
+            // Tokens may name more of it than was seen.
+            if uses.direct || self.read_as_tokens {
+                compared.push((vec![name.clone()], uses.evaluated));
+                continue;
+            }
+            compared.extend(uses.paths.iter().map(|(fields, _): &(FieldPath, bool)| {
+                let path: FieldPath = [std::slice::from_ref(name), fields].concat();
+                (path, uses.evaluated_paths.contains(fields))
+            }));
+        }
+        compared
     }
 
     fn capture(&mut self, ident: &Ident) -> Option<&mut Uses> {
@@ -771,8 +789,6 @@ fn push_name(out: &mut Vec<String>, name: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
     use quote::{ToTokens, quote};
     use syn::Expr;
@@ -781,12 +797,24 @@ mod tests {
 
     #[test]
     fn what_an_async_block_uses_and_what_is_only_written_is_not_evaluated() {
-        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
-        let block: &str = "{ a.get(); n.set(1); s.n.node.set(f); load(async move { b.get(); a.get(); self.c.get() }) }";
-        captures.expr(&syn::parse_str(block).unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned()]));
-        captures.expr(&syn::parse_str("self.c.get()").unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned(), "self".to_owned()]));
+        let compared = |block: &str| -> Vec<(String, bool)> {
+            let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+            captures.expr(&syn::parse_str(block).unwrap());
+            let written = |path: FieldPath| path.iter().map(Ident::to_string).collect::<Vec<String>>().join(".");
+            captures.compared().into_iter().map(|(path, by): (FieldPath, bool)| (written(path), by)).collect()
+        };
+        let of = |all: &[(&str, bool)]| -> Vec<(String, bool)> {
+            all.iter().map(|(path, by): &(&str, bool)| ((*path).to_owned(), *by)).collect()
+        };
+        assert_eq!(
+            compared("{ a.get(); n.set(1); s.n.node.set(f); load(async move { b.get(); a.get(); self.c.get() }) }"),
+            of(&[("a", true), ("n", false), ("s.n", false), ("f", true), ("b", false), ("self.c", false)])
+        );
+        assert_eq!(
+            compared("{ self.saved.set(1); self.c.get(); app.user.id; whole.id; pass(whole) }"),
+            of(&[("app.user.id", true), ("whole", true), ("self.saved", false), ("self.c", true)])
+        );
+        assert_eq!(compared("{ a.b.get(); json!({ \"id\": a.c }) }"), of(&[("a", true)]));
     }
 
     fn captured(src: &str) -> Vec<String> {

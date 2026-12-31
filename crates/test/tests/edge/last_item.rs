@@ -25,6 +25,13 @@ struct ActsAsCompared {
     act: Act,
 }
 
+impl ActsAsCompared {
+    /// Of the whole, so that the whole is what a keyed node compares.
+    fn label(&self) -> u32 {
+        self.label
+    }
+}
+
 impl PartialEq for ActsAsCompared {
     fn eq(&self, other: &ActsAsCompared) -> bool {
         let act: Option<Box<dyn FnOnce() + Send>> = self.act.lock().unwrap().take();
@@ -349,7 +356,7 @@ async fn a_comparison_of_captures_may_wait_for_a_disposal() {
         let acts: Act = act.clone();
         let maker: DerivedHandle<()> = node!(|n| {
             let given: ActsAsCompared = ActsAsCompared { label: *n.get(), act: acts.clone() };
-            let _: DerivedHandle<u32> = node!(|x| *x.get() * 10 + given.label, { key: 1 });
+            let _: DerivedHandle<u32> = node!(|x| *x.get() * 10 + given.label(), { key: 1 });
         });
         lithia::flush().await;
         lithia::dispose(&x);

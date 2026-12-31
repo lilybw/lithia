@@ -14,17 +14,17 @@ use syn::{Block, Expr, Item, Local, LocalInit, Pat, PatIdent, Stmt};
 use lithia_parsing::syntax::ExitScan;
 
 use super::reads::assigns;
-use crate::captures::CaptureAnalyzer;
+use crate::captures::{CaptureAnalyzer, FieldPath};
 
 /// What a block captures, by index, that something in it stands for; None where that can't be told.
 type NamedCaptures = Option<BTreeSet<usize>>;
 
 /// The names of a block that its loads may name: those it captures, and those it binds.
 pub(super) struct LoadNames<'a> {
-    /// What the block captures, in the order it is compared in, `self` last.
-    captured: Vec<String>,
-    /// The names that the block binds or changes: only what a plain `let name = value;` binds can be told.
-    locals: HashMap<String, NamedCaptures>,
+    /// What the block captures, as it is compared: each a name, or a field path of one.
+    captured: &'a [(FieldPath, bool)],
+    /// The names and field paths that the block binds or changes: only what a plain `let name = value;` binds can be told.
+    locals: HashMap<FieldPath, NamedCaptures>,
     /// Whether the block has a `macro_rules!`, a use of which hides what it names.
     has_own_macro: bool,
     /// The one expression whose value the block returns, if there is one.
@@ -32,14 +32,13 @@ pub(super) struct LoadNames<'a> {
 }
 
 impl<'a> LoadNames<'a> {
-    pub(super) fn of(block: &'a Block, captured: &[Ident]) -> LoadNames<'a> {
+    pub(super) fn of(block: &'a Block, captured: &'a [(FieldPath, bool)]) -> LoadNames<'a> {
         let mut exits: ExitScan = ExitScan::statement();
         exits.visit_block(block);
         let returned: Option<&Expr> = match block.stmts.last() {
             Some(Stmt::Expr(last, None)) if !exits.found => Some(last),
             _ => None,
         };
-        let captured: Vec<String> = captured.iter().map(Ident::to_string).chain(["self".to_string()]).collect();
         let mut names: LoadNames<'_> = LoadNames { captured, locals: HashMap::new(), has_own_macro: false, returned };
         names.visit_block(block);
         names
@@ -63,13 +62,26 @@ impl<'a> LoadNames<'a> {
     fn named_by(&self, written: &Expr) -> NamedCaptures {
         let free: CaptureAnalyzer = analysed(written);
         let mut named: BTreeSet<usize> = BTreeSet::new();
-        for name in names_in(&free).chain(free.called.iter().map(Ident::to_string)) {
-            let captured: Option<usize> = self.captured.iter().position(|captured: &String| *captured == name);
-            match self.locals.get(&name) {
-                Some(stands_for) => named.extend(stands_for.as_ref()?),
-                // Bound where the analysis can't see it, as by a macro that is a statement.
-                None if captured.is_none() && free.found.iter().any(|found: &Ident| *found == name) => return None,
-                None => {}
+        for path in paths_in(&free).chain(free.called.iter().map(|name: &Ident| vec![name.clone()])) {
+            // By itself, or whole, as a name used in any other way too is compared.
+            let is_it = |(captured, _): &(FieldPath, bool)| *captured == path || *captured == path[..1];
+            let captured: Option<usize> = self.captured.iter().position(is_it);
+            // A field stands for what its struct does, and a struct for what its fields do.
+            let is_part = |(local, _): &(&FieldPath, &NamedCaptures)| {
+                local.iter().zip(&path).all(|(a, b): (&Ident, &Ident)| a == b)
+            };
+            let locals: Vec<&NamedCaptures> = self
+                .locals
+                .iter()
+                .filter(is_part)
+                .map(|(_, stands_for): (&FieldPath, &NamedCaptures)| stands_for)
+                .collect();
+            // Bound where the analysis can't see it, as by a macro that is a statement.
+            if captured.is_none() && locals.is_empty() && free.found.contains(&path[0]) {
+                return None;
+            }
+            for stands_for in locals {
+                named.extend(stands_for.as_ref()?);
             }
             named.extend(captured);
         }
@@ -78,7 +90,7 @@ impl<'a> LoadNames<'a> {
 
     /// Notes that the block changes what `target` names.
     fn changes(&mut self, target: &Expr) {
-        self.locals.extend(names_in(&analysed(target)).map(|name: String| (name, None)));
+        self.locals.extend(paths_in(&analysed(target)).map(|path: FieldPath| (path, None)));
     }
 }
 
@@ -88,9 +100,9 @@ fn analysed(expr: &Expr) -> CaptureAnalyzer {
     free
 }
 
-/// The names of values that the analysis found, `self` included.
-fn names_in(free: &CaptureAnalyzer) -> impl Iterator<Item = String> {
-    free.found.iter().map(Ident::to_string).chain(free.uses_self.then(|| "self".to_string()))
+/// The names of values that the analysis found, `self` included, or their field paths.
+fn paths_in(free: &CaptureAnalyzer) -> impl Iterator<Item = FieldPath> {
+    free.compared().into_iter().map(|(path, _): (FieldPath, bool)| path)
 }
 
 impl<'a> Visit<'a> for LoadNames<'a> {
@@ -108,9 +120,9 @@ impl<'a> Visit<'a> for LoadNames<'a> {
         };
         self.visit_expr(expr);
         let named: NamedCaptures = self.named_by(expr);
-        let before: NamedCaptures = self.locals.remove(&ident.to_string()).unwrap_or_else(|| Some(BTreeSet::new()));
+        let before: NamedCaptures = self.locals.remove(&vec![ident.clone()]).unwrap_or_else(|| Some(BTreeSet::new()));
         let stands_for: NamedCaptures = before.zip(named).map(|(a, b): (BTreeSet<usize>, BTreeSet<usize>)| &a | &b);
-        self.locals.insert(ident.to_string(), stands_for);
+        self.locals.insert(vec![ident.clone()], stands_for);
     }
 
     /// A method called as a statement, `query.page(page);`, is called to change what it is called on.
@@ -122,7 +134,7 @@ impl<'a> Visit<'a> for LoadNames<'a> {
     }
 
     fn visit_pat_ident(&mut self, bound: &'a PatIdent) {
-        self.locals.insert(bound.ident.to_string(), None);
+        self.locals.insert(vec![bound.ident.clone()], None);
         syn::visit::visit_pat_ident(self, bound);
     }
 

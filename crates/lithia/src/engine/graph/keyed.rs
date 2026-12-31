@@ -135,9 +135,13 @@ pub trait KeyedChangeDetector {
 pub struct CapturedComparisonInputs(Arc<Vec<Option<StoredInput>>>);
 
 impl CapturedComparisonInputs {
-    /// Keeps a copy of each change detector's value. `CapturedComparisonInputs::of(&[&__lithia_p0])`
-    pub fn of(probes: &[&dyn KeyedChangeDetector]) -> CapturedComparisonInputs {
-        CapturedComparisonInputs(Arc::new(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect()))
+    /// Keeps a copy of each input's value, by the first of its change detectors that can.
+    /// `CapturedComparisonInputs::of(&[&[&detector_of_field, &detector_of_struct]])`
+    pub fn of(inputs: &[&[&dyn KeyedChangeDetector]]) -> CapturedComparisonInputs {
+        let kept = inputs.iter().map(|detectors: &&[&dyn KeyedChangeDetector]| {
+            detectors.iter().find_map(|detector: &&dyn KeyedChangeDetector| detector.keep())
+        });
+        CapturedComparisonInputs(Arc::new(kept.collect()))
     }
 
     /// Drops the kept copies off the protocol, if no clone is left; with nothing kept, no user code can run and it drops
