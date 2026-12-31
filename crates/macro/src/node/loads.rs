@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use proc_macro2::{Ident, Literal, TokenStream};
+use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::quote;
 use syn::visit::Visit;
 use syn::{Block, Expr, Item, Local, LocalInit, Pat, PatIdent, Stmt};
@@ -63,7 +63,7 @@ impl<'a> LoadNames<'a> {
         let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
         free.expr(written);
         let mut named: BTreeSet<usize> = free.uses_self.then_some(self.captured.len()).into_iter().collect();
-        for name in free.found.iter().chain(&free.called) {
+        for name in free.found.iter().chain(&free.called).chain(&own_name(&free)) {
             named.extend(self.captured.iter().position(|captured: &Ident| captured == name));
             if let Some(stands_for) = self.locals.get(&name.to_string()) {
                 named.extend(stands_for.as_ref()?);
@@ -76,8 +76,13 @@ impl<'a> LoadNames<'a> {
     fn changes(&mut self, target: &Expr) {
         let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
         free.expr(target);
-        self.locals.extend(free.found.iter().map(|name: &Ident| (name.to_string(), None)));
+        self.locals.extend(free.found.iter().chain(&own_name(&free)).map(|name: &Ident| (name.to_string(), None)));
     }
+}
+
+/// `self`, if it is among what `free` found.
+fn own_name(free: &CaptureAnalyzer) -> Option<Ident> {
+    free.uses_self.then(|| Ident::new("self", Span::call_site()))
 }
 
 impl<'a> Visit<'a> for LoadNames<'a> {
@@ -98,6 +103,14 @@ impl<'a> Visit<'a> for LoadNames<'a> {
         let stands_for: NamedCaptures =
             before.zip(self.named_by(expr)).map(|(a, b): (BTreeSet<usize>, BTreeSet<usize>)| &a | &b);
         self.locals.insert(ident.to_string(), stands_for);
+    }
+
+    /// A method called as a statement, `query.page(page);`, is called to change what it is called on.
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        if let Stmt::Expr(Expr::MethodCall(call), Some(_)) = stmt {
+            self.changes(&call.receiver);
+        }
+        syn::visit::visit_stmt(self, stmt);
     }
 
     fn visit_pat_ident(&mut self, bound: &'a PatIdent) {

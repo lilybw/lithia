@@ -225,10 +225,12 @@ let table = node!(|user, name| {
 - A load cannot be compared, so it goes by what its own expression names, the values of the nodes in it included:
   `node!(fetch(*user.get()), { key: 0 })` loads again once `user` holds another value, and as `page` changes a block's
   `emit { posts: fetch_posts(id, page) }` does, while the `emit { profile: fetch_profile(id) }` beside it leaves its node
-  as it is, with what a `set` wrote there. A load that starts again replaces that.
+  as it is, with what a `set` wrote there. A load that starts again replaces that, as does one from another place in the
+  code, or after a run that gave none.
 - A local that the block makes by a plain `let id = *user.get();` stands for what it is made from. Where a load names one
-  bound in another way (`let mut`, a pattern) or a macro of the block's own, it loads again if anything the block uses
-  changed: name the value itself in the expression, or give that part a field of its own.
+  bound in another way (`let mut`, a pattern), a name the block changes (`query.page(page);`) or a macro of the block's
+  own, it loads again if anything the block uses changed: name the value itself in the expression, or give that part a
+  field of its own. A change by a call that is no statement of its own, `let first = queue.pop();`, isn't seen.
 - A node only passed on, `poll(user)`, counts as read, as does `n.update(…)`, which hands the value on; one only written,
   `saved.set(true)`, does not. What a `macro_rules!` names isn't seen: a load through it starts again only as what is
   named beside it changes.

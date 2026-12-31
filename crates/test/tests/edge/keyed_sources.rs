@@ -333,6 +333,59 @@ async fn a_load_that_names_a_changing_local_goes_by_all_that_the_block_uses() {
     }
 }
 
+/// A list of what a load is made from, which a block changes by a method before it loads.
+#[derive(Clone, PartialEq, Default)]
+struct Pages(Vec<u32>);
+
+impl Pages {
+    /// The first page loaded, in a block that changes its own `self`.
+    fn first_loaded(mut self, page: u32) -> SourceHandle<u32> {
+        let store = node!(
+            (first) {
+                self.0.push(page);
+                emit { first: load(Arc::default(), self.0[0]) };
+            },
+            { key: 1u8 }
+        );
+        store.first.clone()
+    }
+
+    fn assigned_loaded(mut self, page: u32) -> SourceHandle<u32> {
+        let store = node!(
+            (first) {
+                self.0 = vec![page];
+                emit { first: load(Arc::default(), self.0[0]) };
+            },
+            { key: 2u8 }
+        );
+        store.first.clone()
+    }
+}
+
+/// A method called as a statement changes what it is called on, `self` too, as an assignment does.
+#[lithia::test]
+async fn a_load_of_what_a_method_of_the_block_changed_starts_again() {
+    let (x, _): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let page: u32 = *x.get();
+        let mut pages: Pages = Pages::default();
+        let store = node!(
+            (first) {
+                pages.0.push(page);
+                emit { first: load(Arc::default(), pages.0[0]) };
+            },
+            { key: 0u8 }
+        );
+        vec![store.first.clone(), Pages::default().first_loaded(page), Pages::default().assigned_loaded(page)]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!(held_by(&made).await, [10, 10, 10]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made).await, [20, 20, 20]);
+}
+
 /// Two places in the code give two loads, though neither names what decides between them.
 #[lithia::test]
 async fn a_load_from_another_place_in_the_code_starts() {
