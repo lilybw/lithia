@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{Metadata, SourceHandle, StateReader, node};
+use lithia::{DerivedHandle, Metadata, SourceHandle, StateReader, node};
 use lithia_test::{Captured, events, find, until};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::time::sleep;
 use tracing::Level;
 
@@ -186,7 +186,8 @@ async fn an_async_source_whose_block_a_write_replaced_goes_with_its_last_handle(
     }
 }
 
-/// A scoped one goes at once though its last handle drops in its own load: what the load gives reaches nothing.
+/// A scoped one that is at rest, with its reader, goes at once though its last handle drops in its own load: what the load
+/// gives reaches nothing.
 #[lithia::test]
 async fn a_scoped_source_goes_as_its_load_drops_the_last_handle() {
     let base: usize = lithia::testing::live_nodes().await;
@@ -194,14 +195,51 @@ async fn a_scoped_source_goes_as_its_load_drops_the_last_handle() {
     let seen: Seen = seen_of(&user);
     until(|| values(&seen) == [1]).await;
     let last: SourceHandle<u32> = user.clone();
+    let (dropped, is_dropped): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     user.load(async move {
-        tokio::task::yield_now().await;
+        is_dropped.await.unwrap();
         drop(last);
         2
     });
     drop(user);
+    lithia::flush().await;
+    dropped.send(()).unwrap();
     until_live(base).await;
     assert_eq!(values(&seen), [1]);
+}
+
+/// `price.set(5); drop(price)`, `price` scoped, with a load it awaits beside: the reader sees 5, and the load goes.
+#[lithia::test]
+async fn a_scoped_source_let_go_of_with_a_change_awaits_no_load_after_it() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let price: SourceHandle<u32> = node!(1).scoped();
+    let seen: Seen = seen_of(&price);
+    until(|| values(&seen) == [1]).await;
+    price.set(5);
+    price.load(std::future::pending::<u32>());
+    drop(price);
+    until_live(base).await;
+    assert_eq!(values(&seen), [1, 5]);
+}
+
+/// A scoped one let go of in the batch of a write goes on for what lives and may write it, as it does let go of later.
+#[lithia::test]
+async fn a_scoped_source_let_go_of_with_a_change_is_still_written_by_a_body() {
+    for apart in [false, true] {
+        let clock: SourceHandle<u32> = node!(1);
+        let price: SourceHandle<u32> = node!(0).scoped();
+        let shown: DerivedHandle<u32> = node!(|price| *price.get());
+        let _writes: DerivedHandle<()> = node!(|clock| price.set(*clock.get()));
+        lithia::flush().await;
+        price.set(5);
+        if apart {
+            lithia::flush().await;
+        }
+        drop(price);
+        lithia::flush().await;
+        clock.set(7);
+        until(|| *shown.get() == 7).await;
+    }
 }
 
 /// A scoped one is stopped as its last handle drops: `scoped` ends what the handle leaves.

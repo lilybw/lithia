@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
@@ -14,7 +13,7 @@ use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::lifetime::last_item;
+use crate::engine::lifetime::support;
 use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
@@ -51,21 +50,20 @@ pub(crate) struct Batch {
     pub(crate) held: HeldWindows,
 }
 
-/// A node that a batch changes, at work until the batch is delivered, or dropped: its last handle may go before (spec §6.2).
+/// A node that a batch changes, held as by a handle until the batch is delivered, or dropped: its last one may go before
+/// (spec §6.2).
 pub(crate) struct KeptForDelivery(pub(super) NodeRef);
 
 impl KeptForDelivery {
     pub(super) fn new(node: &NodeRef) -> KeptForDelivery {
-        node.lifetime().changes_to_deliver.fetch_add(1, Ordering::SeqCst);
+        support::rise::add_anchors(node.lifetime(), 1, || node.clone());
         KeptForDelivery(node.clone())
     }
 }
 
 impl Drop for KeptForDelivery {
     fn drop(&mut self) {
-        self.0.lifetime().changes_to_deliver.fetch_sub(1, Ordering::SeqCst);
-        crate::testing::progress::bump();
-        last_item::come_to_rest(&self.0);
+        support::counts::drop_anchor(self.0.lifetime(), || self.0.clone());
     }
 }
 
@@ -202,10 +200,11 @@ pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
+    let reflow: (KeptForDelivery, Stamp) = (KeptForDelivery::new(node), stamp);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((KeptForDelivery::new(node), stamp)))
+        record_in(here.frame, |batch: &mut Batch| batch.reflows.push(reflow))
     });
     deliver_detached(detached);
 }

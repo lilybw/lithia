@@ -67,8 +67,8 @@ pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &Scheduli
     let is_blocked: bool = flags & BY_CREATOR != 0 && count(&lifetime.blocking_parents) > 0;
     (is_at_work || is_blocked)
         && (lifetime.is_supportable() || lifetime.is_held())
-        // A scoped one goes with its last handle, but for a change that a batch has yet to deliver.
-        && (!lifetime.scoped.load(Ordering::SeqCst) || lifetime.changes_to_deliver.load(Ordering::SeqCst) > 0)
+        // A scoped one goes with its last handle.
+        && !lifetime.scoped.load(Ordering::SeqCst)
         && !node.visible_state().is_ghost()
         && !node.is_constant()
 }

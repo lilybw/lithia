@@ -96,11 +96,7 @@ pub(crate) fn drop_outside<P: Held>(held: &P) {
             settle_own_count(held, output);
         }
     }
-    let before: usize = held.as_node().lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
-    debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-    if before == 1 {
-        support::counts::note_last_anchor_fell(held.handle().node);
-    }
+    support::counts::drop_anchor(held.as_node().lifetime(), || held.handle().node);
 }
 
 /// An outside handle of `held`, an `output`, came, or its last one went: if it is scoped or its host-node disposed, what

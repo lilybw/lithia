@@ -83,8 +83,14 @@ pub(super) fn settle_now(node: &NodeRef) {
     reached.into_iter().for_each(settle_later);
 }
 
-/// Records that `node`'s last anchor fell, which a node that stays supported needs nothing more for.
-pub(crate) fn note_last_anchor_fell(node: NodeRef) {
+/// Takes back an anchor in `lifetime`, `node`'s; the last may let go of the node (spec §10.1).
+pub(crate) fn drop_anchor(lifetime: &Lifetime, node: impl FnOnce() -> NodeRef) {
+    let before: usize = lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
+    debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
+    if before > 1 {
+        return;
+    }
+    let node: NodeRef = node();
     if flags_lag_counts(node.as_node()) {
         settle_later(node);
     } else {

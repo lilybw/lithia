@@ -1633,8 +1633,8 @@ mod tests {
                 assert!(support::counts::is_held(task.lifetime()));
                 crate::api::free::flush().await;
                 assert_eq!(runs.load(Ordering::SeqCst), 1 + usize::from(written), "it owes the run it declined");
-                above.lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
-                support::counts::note_last_anchor_fell(above);
+                support::counts::drop_anchor(above.lifetime(), || above.clone());
+                drop(above);
                 let freed: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(&task);
                 drop(task);
                 assert!(freed.upgrade().is_none());
