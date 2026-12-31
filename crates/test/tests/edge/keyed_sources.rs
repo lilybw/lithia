@@ -4,6 +4,7 @@
 //! Keyed source nodes and nodes of fields as their maker runs again: what it gives is compared with what it gave last,
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -347,6 +348,10 @@ fn turn(page: &mut Page, to: u32) {
 struct Page(u32);
 
 impl Page {
+    fn numbered(&self) -> (u32, Page) {
+        (self.0, *self)
+    }
+
     fn turn(&mut self, to: u32) -> bool {
         self.0 = to;
         true
@@ -389,6 +394,12 @@ impl Numbered for u32 {
 impl Numbered for &str {
     fn number(&self) -> u32 {
         self.len() as u32
+    }
+}
+
+impl Numbered for HashMap<u32, Page> {
+    fn number(&self) -> u32 {
+        self.keys().sum()
     }
 }
 
@@ -708,6 +719,85 @@ async fn a_load_goes_by_the_field_after_a_macros_key() {
         changed.set(2);
         lithia::flush().await;
         assert_eq!(held_by(&made).await, [held]);
+    }
+}
+
+/// What a macro's key names decides for the load it stands in alone: another goes by its own use of the same handle.
+#[lithia::test]
+async fn a_load_goes_by_its_own_use_of_what_a_macros_key_names_too() {
+    let (n, m): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|n, m| {
+        let _ = (n.get(), m.get());
+        let [first, second]: [SourceHandle<u32>; 2] = std::array::from_fn(|_: usize| n.clone());
+        let (n, m): (SourceHandle<u32>, SourceHandle<u32>) = (first, m.clone());
+        let at_once = node!(
+            (a, b) {
+                emit { a: load_page(Page(*n.get())) };
+                emit { b: async move { load_page(Page(json!({ "n": *n.get() }))).await } };
+            },
+            { key: 0u8 }
+        );
+        let n: SourceHandle<u32> = second;
+        let once_polled = node!(
+            (a, b) {
+                emit { b: load_page(Page(json!({ "n": n.get() }))) };
+                emit { a: async move { load_page(Page(*n.get())).await } };
+            },
+            { key: 1u8 }
+        );
+        let by_node =
+            node!((a) { emit { a: async move { load_page(Page(json!({ "m": m.get() }))).await } } }, { key: 2u8 });
+        vec![at_once.a.clone(), once_polled.a.clone(), once_polled.b.clone(), by_node.a.clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!(held_by(&made).await, [10; 4]);
+    for (changed, held) in [(&m, [9, 9, 9, 9]), (&n, [20, 9, 20, 9])] {
+        made.iter().for_each(|node: &SourceHandle<u32>| node.set(9));
+        changed.set(2);
+        lithia::flush().await;
+        assert_eq!(held_by(&made).await, held);
+    }
+}
+
+/// The whole value after a macro's key counts, commas in it included, but no name that it binds itself.
+#[lithia::test]
+async fn a_load_goes_by_the_whole_value_after_a_macros_key() {
+    let (maker, [id, _, y]): (DerivedHandle<Vec<SourceHandle<u32>>>, [SourceHandle<u32>; 3]) = maker_of(|app: App| {
+        let id: u32 = app.user.id;
+        let pages: [Page; 1] = [Page(id)];
+        let summed = node!(
+            (a) {
+                let sum: u32 = json!({ "pages": pages.iter().map(|page: &Page| json!({ "id": page.0 })).fold(0, u32::max) });
+                emit { a: load_page(Page(sum)) };
+            },
+            { key: 0u8 }
+        );
+        let doubled = node!(
+            (a) {
+                let twice: u32 = json!({ "page": { let twice: u32 = id * 2; json!({ "id": twice }) } });
+                emit { a: load_page(Page(twice / 2)) };
+            },
+            { key: 1u8 }
+        );
+        let numbered = node!(
+            (a) {
+                let numbers: u32 = json!({ "pages": pages.iter().map(Page::numbered).collect::<HashMap<_, _>>() });
+                emit { a: load_page(Page(numbers)) };
+            },
+            { key: 2u8 }
+        );
+        let raw = node!((a) { emit { a: load_page(Page(json!({ r#"id"#: id }))) } }, { key: 3u8 });
+        vec![summed.a.clone(), doubled.a.clone(), numbered.a.clone(), raw.a.clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!(held_by(&made).await, [10; 4]);
+    for (changed, held) in [(&y, 9), (&id, 20)] {
+        made.iter().for_each(|node: &SourceHandle<u32>| node.set(9));
+        changed.set(2);
+        lithia::flush().await;
+        assert_eq!(held_by(&made).await, [held; 4]);
     }
 }
 

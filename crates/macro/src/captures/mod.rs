@@ -26,8 +26,8 @@ pub(crate) use self_::RewriteSelf;
 /// Keywords a token walk never takes for a name.
 const KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
-    "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "null", "pub", "ref", "return",
-    "self", "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use", "where", "while", "yield",
+    "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self",
+    "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use", "where", "while", "yield",
 ];
 
 /// The named fields that follow a captured name, as in `state.rows.selected`.
@@ -194,7 +194,7 @@ impl CaptureAnalyzer {
     /// may use its value: a name used only through field paths by those, any other name whole (spec §4.7).
     pub(crate) fn compared(&self) -> Vec<(FieldPath, bool)> {
         let own: Option<Ident> = self.uses_self.then(|| Ident::new("self", Span::call_site()));
-        let mut compared: Vec<(FieldPath, bool)> = self.after_a_key.clone();
+        let mut compared: Vec<(FieldPath, bool)> = Vec::new();
         for name in self.found.iter().chain(&own) {
             let uses: &Uses = &self.uses[&name.to_string()];
             // Tokens may name more of it than was seen.
@@ -207,7 +207,8 @@ impl CaptureAnalyzer {
                 (path, uses.evaluated_paths.contains(fields))
             }));
         }
-        compared
+        // Last, as a load goes by the first that its expression names.
+        [compared, self.after_a_key.clone()].concat()
     }
 
     fn capture(&mut self, ident: &Ident) -> Option<&mut Uses> {
@@ -651,7 +652,7 @@ impl CaptureAnalyzer {
             None => {
                 self.read_as_tokens = true;
                 self.opaque += 1;
-                self.token_walk(mac.tokens.clone());
+                self.token_walk(mac.tokens.clone(), true);
                 self.opaque -= 1;
                 ArgumentReading::Tokens
             }
@@ -659,18 +660,21 @@ impl CaptureAnalyzer {
     }
 
     /// Takes every free lowercase name in `tokens` that is not a field, method, path segment, macro
-    /// name, label, keyword or binding's type annotation for a use that may write.
-    fn token_walk(&mut self, tokens: TokenStream) {
+    /// name, label, keyword or binding's type annotation for a use that may write; with `keys`, reads those too.
+    fn token_walk(&mut self, tokens: TokenStream, keys: bool) {
         let trees: Vec<TokenTree> = tokens.into_iter().collect();
+        // Where the last key's value ends, whose own keys were read with it, by the names it binds.
+        let mut read_to: usize = 0;
         for (index, tree) in trees.iter().enumerate() {
             match tree {
-                TokenTree::Group(group) => self.token_walk(group.stream()),
+                TokenTree::Group(group) => self.token_walk(group.stream(), keys && index >= read_to),
                 // The value of a key, which a keyed node is compared by though the body doesn't capture it.
                 TokenTree::Literal(key)
-                    if key.to_string().ends_with('"') && trees.get(index + 1).and_then(punct) == Some(':') =>
+                    if keys && key.to_string().contains('"') && trees.get(index + 1).and_then(punct) == Some(':') =>
                 {
-                    let value = trees[index + 2..].iter().take_while(|tree: &&TokenTree| punct(tree) != Some(','));
-                    if let Ok(value) = syn::parse2::<Expr>(value.cloned().collect()) {
+                    let value = |input: ParseStream<'_>| Ok((input.parse::<Expr>()?, input.parse::<TokenStream>()?));
+                    if let Ok((value, rest)) = value.parse2(trees[index + 2..].iter().cloned().collect()) {
+                        read_to = trees.len() - rest.into_iter().count();
                         let (scopes, unevaluated): (Vec<Bindings>, u32) = (self.scopes.clone(), self.unevaluated);
                         let mut read: CaptureAnalyzer =
                             CaptureAnalyzer { scopes, unevaluated, opaque: 1, ..CaptureAnalyzer::default() };
@@ -827,7 +831,7 @@ mod tests {
             compared("{ self.saved.set(1); self.c.get(); app.user.id; whole.id; pass(whole) }"),
             of(&[("app.user.id", true), ("whole", true), ("self.saved", false), ("self.c", true)])
         );
-        assert_eq!(compared("{ a.b.get(); json!({ \"id\": a.c }) }"), of(&[("a.c", true), ("a", true)]));
+        assert_eq!(compared("{ a.b.get(); json!({ \"id\": a.c }) }"), of(&[("a", true), ("a.c", true)]));
         assert_eq!(
             compared(
                 "json!({ \"a\": a[0], \"b\": f(null), \"c\": m::g(), \"d\": null, \"e\": [self.e, 2], 1: h, k: i })"

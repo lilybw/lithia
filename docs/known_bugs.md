@@ -39,9 +39,14 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   is a number its maker read, posts the first `id` alone. Write the key as a string, or name `id` outside the macro.
   After a string the name has to be a value: `columns!("id": u32)`, a macro of yours that takes a type there, doesn't
   compile in a keyed node.
-- A keyed block that names a value of a type that borrows, other than a `&str` or a slice, doesn't compile, E0521: a
-  `Card<'a>` used whole, an `Option<&str>` or a `Cow<'a, str>`. Name its fields, `card.title`, or own it before the
-  `node!`, `let title = title.map(str::to_owned);`.
+- A closure's typed parameter that a string key names, inside another macro whose arguments are no expressions, is
+  taken for a name from outside in a keyed node, E0425:
+  `hashmap! { "a" => users.iter().map(|u: &User| json!({ "id": u.id })).collect::<Vec<Value>>() }`. Bind the value by a
+  `let` before that macro.
+- A keyed block that names a value of a type that borrows, other than a `&str` or a slice, doesn't compile, E0521: an
+  `Option<&str>`, a `Cow<'a, str>` or a `Card<'a>`, whose `card.title` doesn't either if `Card` is `PartialEq + Clone`.
+  Take the text out of it before the `node!`, `let title: &str = card.title;`, or own it,
+  `let title = title.map(str::to_owned);`.
 - A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
