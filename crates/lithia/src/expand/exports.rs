@@ -33,8 +33,8 @@ pub use crate::expand::emitting::{
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{
-    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleComparison, KeyArg, KeyLookupArg,
-    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source,
+    DetectTarget, DetectViaArc, DetectViaBorrowed, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleComparison,
+    KeyArg, KeyLookupArg, KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source,
 };
 pub use crate::expand::made::{
     BareNameCandidate, ExistingNodeSource, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,

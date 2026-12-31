@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use proc_macro2::{Ident, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use syn::buffer::Cursor;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
@@ -54,7 +54,9 @@ pub(crate) struct CaptureAnalyzer {
     /// The free names called as functions, which are no captures.
     pub(crate) called: Vec<Ident>,
     pub(crate) uses_self: bool,
-    /// Whether a macro's arguments were read as tokens alone, where a name after a `:` is passed over.
+    /// What the values of the keys among a macro's tokens name, as in `"id": user.id`, for `compared` alone.
+    after_a_key: Vec<(FieldPath, bool)>,
+    /// Whether a macro's arguments were read as tokens alone, where a name after a `:` is no capture.
     pub(crate) read_as_tokens: bool,
     /// How each captured name, `self` included, is used.
     uses: HashMap<String, Uses>,
@@ -205,14 +207,15 @@ impl CaptureAnalyzer {
                 (path, uses.evaluated_paths.contains(fields))
             }));
         }
-        compared
+        // Last, as a load goes by the first that its expression names.
+        [compared, self.after_a_key.clone()].concat()
     }
 
     fn capture(&mut self, ident: &Ident) -> Option<&mut Uses> {
         let name: String = ident.to_string();
         if name == "self" {
             self.uses_self = true;
-        } else if !is_lowercase(&name) || self.is_bound(&name) {
+        } else if !is_lowercase(&name) || self.is_bound(&name) || (self.opaque > 0 && name == "null") {
             return None;
         } else if self.seen.insert(name.clone()) {
             self.found.push(ident.clone());
@@ -649,7 +652,7 @@ impl CaptureAnalyzer {
             None => {
                 self.read_as_tokens = true;
                 self.opaque += 1;
-                self.token_walk(mac.tokens.clone());
+                self.token_walk(mac.tokens.clone(), true);
                 self.opaque -= 1;
                 ArgumentReading::Tokens
             }
@@ -657,18 +660,32 @@ impl CaptureAnalyzer {
     }
 
     /// Takes every free lowercase name in `tokens` that is not a field, method, path segment, macro
-    /// name, label, keyword or binding's type annotation for a use that may write.
-    fn token_walk(&mut self, tokens: TokenStream) {
+    /// name, label, keyword or binding's type annotation for a use that may write; with `keys`, reads those too.
+    fn token_walk(&mut self, tokens: TokenStream, keys: bool) {
         let trees: Vec<TokenTree> = tokens.into_iter().collect();
+        // Where the last key's value ends, whose own keys were read with it, by the names it binds.
+        let mut read_to: usize = 0;
         for (index, tree) in trees.iter().enumerate() {
             match tree {
-                TokenTree::Group(group) => self.token_walk(group.stream()),
+                TokenTree::Group(group) => self.token_walk(group.stream(), keys && index >= read_to),
+                // The value of a key, which a keyed node is compared by though the body doesn't capture it.
+                TokenTree::Literal(key)
+                    if keys && key.to_string().contains('"') && trees.get(index + 1).and_then(punct) == Some(':') =>
+                {
+                    let value = |input: ParseStream<'_>| Ok((input.parse::<Expr>()?, input.parse::<TokenStream>()?));
+                    if let Ok((value, rest)) = value.parse2(trees[index + 2..].iter().cloned().collect()) {
+                        read_to = trees.len() - rest.into_iter().count();
+                        let (scopes, unevaluated): (Vec<Bindings>, u32) = (self.scopes.clone(), self.unevaluated);
+                        let mut read: CaptureAnalyzer =
+                            CaptureAnalyzer { scopes, unevaluated, opaque: 1, ..CaptureAnalyzer::default() };
+                        read.expr(&value);
+                        self.after_a_key.extend(read.compared());
+                    }
+                }
                 TokenTree::Ident(ident) => {
                     let before: Option<char> = index.checked_sub(1).and_then(|at: usize| punct(&trees[at]));
                     let after: Option<&TokenTree> = trees.get(index + 1);
-                    let named_after: bool = matches!(after, Some(TokenTree::Punct(p)) if p.as_char() == '!'
-                        || (p.as_char() == ':' && p.spacing() == Spacing::Joint)
-                        || (p.as_char() == ':' && p.spacing() == Spacing::Alone));
+                    let named_after: bool = matches!(after.and_then(punct), Some('!' | ':'));
                     let skip: bool = matches!(before, Some('.' | ':' | '\''))
                         || named_after
                         || KEYWORDS.contains(&ident.to_string().as_str());
@@ -814,7 +831,13 @@ mod tests {
             compared("{ self.saved.set(1); self.c.get(); app.user.id; whole.id; pass(whole) }"),
             of(&[("app.user.id", true), ("whole", true), ("self.saved", false), ("self.c", true)])
         );
-        assert_eq!(compared("{ a.b.get(); json!({ \"id\": a.c }) }"), of(&[("a", true)]));
+        assert_eq!(compared("{ a.b.get(); json!({ \"id\": a.c }) }"), of(&[("a", true), ("a.c", true)]));
+        assert_eq!(
+            compared(
+                "json!({ \"a\": a[0], \"b\": f(null), \"c\": m::g(), \"d\": null, \"e\": [self.e, 2], 1: h, k: i })"
+            ),
+            of(&[("a", true), ("self.e", true)])
+        );
     }
 
     fn captured(src: &str) -> Vec<String> {
@@ -826,6 +849,8 @@ mod tests {
 
     #[test]
     fn collects_free_lowercase_names() {
+        assert_eq!(captured("json!({ \"id\": id, \"ids\": [other, null] })"), vec!["other"]);
+        assert_eq!(captured("(json!([null, id]), json!(null))"), vec!["id"]);
         assert_eq!(captured("a.get() + b * MAX"), vec!["a", "b"]);
         assert_eq!(captured("{ let x = y; x + z }"), vec!["y", "z"]);
         assert_eq!(captured("max(a, b)"), vec!["a", "b"]);
