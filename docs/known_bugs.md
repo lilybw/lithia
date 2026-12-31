@@ -38,6 +38,10 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
   `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
+- Under a written type a body's ending that is a call, such as `shape()`, is read as a value or a future of one, and
+  two things that a closure's `-> T` takes are then refused: a value that a macro of yours returns and that has to be
+  coerced, as `Arc::new(Square)` to an `Arc<dyn Shape>`, and a `T` that is a boxed future given as `Box::pin(…)`,
+  which is awaited. In parentheses, `(shape())` or `(Box::pin(…))`, the ending is a plain value.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.

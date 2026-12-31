@@ -73,8 +73,9 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
   async block, `|id| async move { … }`, and one whose value is a future, or whatever else `.await` takes, which it
   awaits. Such a future owns what it uses, as a source node's does; to borrow a capture, `.await` it in the body.
 - A body in parentheses keeps its value, a future too. A body whose type is written, `|id| -> T { … }`, has a `T` as
-  its value: a future of a `T` that it returns is awaited. The value's type must be known where the body ends:
-  `collect::<Vec<u32>>()`, not `collect()`.
+  its value: a future of a `T` that it returns is awaited. A plain body that also returns a value, or leaves by
+  `?`, awaits that future itself, `fetch(id).await`, or is written `async |id|`. The value's type must be known
+  where the body ends: `collect::<Vec<u32>>()`, not `collect()`.
 - A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
 
 # Outputs and fields

@@ -20,6 +20,10 @@ async fn load() -> u32 {
     11
 }
 
+async fn load_double(value: u32) -> Option<u32> {
+    value.checked_mul(2)
+}
+
 async fn load_named(id: u32) -> String {
     format!("user-{id}")
 }
@@ -46,6 +50,25 @@ async fn a_closure_of_a_name_calls_the_function() {
     n.set(2);
     lithia::flush().await;
     assert_eq!((*closure.get(), calls.load(Ordering::SeqCst)), (1, 2), "each run calls it");
+}
+
+#[lithia::test]
+async fn a_question_mark_leaves_a_typed_body_that_returns_a_call() {
+    let text: SourceHandle<String> = node!(String::from("7"));
+    let plain: DerivedHandle<Option<u32>> = node!(|text| -> Option<u32> {
+        let digit: u32 = text.get().chars().next()?.to_digit(10)?;
+        digit.checked_mul(2)
+    });
+    let marked: DerivedHandle<Option<u32>> = node!(async |text| -> Option<u32> {
+        let digit: u32 = text.get().chars().next()?.to_digit(10)?;
+        load_double(digit)
+    });
+    lithia::testing::settled(&marked).await;
+    lithia::flush().await;
+    assert_eq!((*plain.get(), *marked.get()), (Some(14), Some(14)));
+    text.set(String::new());
+    lithia::flush().await;
+    assert_eq!((*plain.get(), *marked.get()), (None, None));
 }
 
 #[lithia::test]

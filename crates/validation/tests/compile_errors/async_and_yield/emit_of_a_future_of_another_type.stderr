@@ -13,3 +13,29 @@ error[E0271]: type mismatch resolving `<impl Future<Output = String> as IntoFutu
    |                      ^^^^ expected integer, found `String`
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<impl Future<Output = String> as IntoFuture>::Output == i32`
+  --> tests/compile_errors/async_and_yield/emit_of_a_future_of_another_type.rs:17:47
+   |
+17 |     let _returned = node!(|_typed.n| -> i32 { name() });
+   |                                               ^^^^ expected `i32`, found `String`
+   |
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/async_and_yield/emit_of_a_future_of_another_type.rs:17:21
+   |
+17 |     let _returned = node!(|_typed.n| -> i32 { name() });
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^----------^
+   |                     |                       |
+   |                     |                       arguments to this method are incorrect
+   |                     expected `OutputIndex<String>`, found `OutputIndex<i32>`
+   |
+   = note: expected struct `lithia::__private::OutputIndex<String>`
+              found struct `lithia::__private::OutputIndex<i32>`
+note: method defined here
+  --> $WORKSPACE/crates/lithia/src/expand/derived_body.rs
+   |
+   |     pub fn __lithia_body<B, F>(self, body: B, _out: OutputIndex<F::Output>) -> DerivedBody<F::Output, chroma::Async>
+   |            ^^^^^^^^^^^^^
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

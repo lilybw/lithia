@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-// An output is of its type, never of a future: one emitted gives a value of that type (spec §3.6, §3.7).
+// A future gives a node its value where it gives one of the node's type, emitted or returned (spec §3.6, §4.6).
 use lithia::{SourceHandle, node};
 
 async fn name() -> String {
@@ -14,4 +14,5 @@ fn main() {
         emit { node: 1 };
         emit { node: name() };
     });
+    let _returned = node!(|_typed.n| -> i32 { name() });
 }
