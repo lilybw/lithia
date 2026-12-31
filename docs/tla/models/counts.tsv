@@ -83,7 +83,7 @@ MCKeyedRerun/28	10293	28	quick
 MCLanding	11202	37	ci
 MCLanding/30	10048	30	quick
 MCLastChain	8021	21	quick
-MCLastChainLonger	153697	33	ci
+MCLastChainLonger	158624	33	ci
 MCLastChainLonger/11	34180	11	quick
 MCLastDiamond	59928	27	ci
 MCLastDiamond/12	20818	12	quick
@@ -91,7 +91,7 @@ MCLastDisposed	21641	23	quick
 MCLastForeverBelow	31691	25	quick
 MCLastKeyed	143457	26	ci
 MCLastKeyed/10	31240	10	quick
-MCLastKeyedDisposed	171613	26	ci
+MCLastKeyedDisposed	179836	26	ci
 MCLastKeyedDisposed/9	22838	9	quick
 MCLastKeyedMade	77793	38	ci
 MCLastKeyedMade/15	28214	15	quick
@@ -119,7 +119,7 @@ MCLastRunScoped	33206	22	ci
 MCLastRunScoped/11	25361	11	quick
 MCLastScoped	37393	22	ci
 MCLastScoped/12	33022	12	quick
-MCLastTriangle	126006	27	ci
+MCLastTriangle	131867	27	ci
 MCLastTriangle/11	35253	11	quick
 MCLoadCycle	169	11	quick
 MCLoadCycleHanded	4587	24	quick

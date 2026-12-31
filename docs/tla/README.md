@@ -1055,7 +1055,11 @@ What the rules need:
   that was never counted.
 - The last emission. Settling reads the count and the work together. A handle on such a node lifts the state before it
   returns, and need walk no further: what is below was supported all along. An emission is the last only with no other run
-  due or under way and no other load awaited, older or newer. The time limit begins as the last run starts.
+  due or under way and no other load awaited, older or newer. The time limit begins as the last run starts. It strikes
+  during a delivery too: beside an older load that hangs, a body that goes on emitting has no last one.
+- A node with its next emission as its last takes changes still: those of a parent that lives, where it also reads a
+  scoped node that is let go of (`MCLastPriceRates`), and those of its cycle below one (`MCLastPriceLoop`). There, and
+  where another run or load was already to come, it emits more than once.
 - The last emission is final. Could a handle lift it while it is delivered, the node could emit another "last" one, and
   whoever delivered the first would end the node before the second had arrived. As it is, one step sets it and whoever
   took that step ends the node, once delivered.
@@ -1515,7 +1519,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as FI tests in
-[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 130 of
+[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 131 of
 the 159 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
 quick` runs each against the quick tier. That tier misses S5 and S35, an absorbed change that joins a handover, which
 `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states. Each row's depth is the shallowest tried that

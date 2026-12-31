@@ -46,7 +46,7 @@ each still fails its own model.
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
 - FI tests: 247 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
-  catches, with the reason in `tla_fault_injection.py`; 130 of the 159 models have at least one.
+  catches, with the reason in `tla_fault_injection.py`; 131 of the 159 models have at least one.
   `tla_fault_injection.py --tier quick` counts those the quick tier catches.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
