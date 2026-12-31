@@ -377,10 +377,11 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "a_change_absorbed_by_a_superseded_run_waits_for_its_successor",
     ),
     FaultInjectionTest(
-        "W7", "A framing walk opening entries below a ghost", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,\n",
-        "        Some(_) if child.runs_no_more() => None,\n",
-        "loom", "a_write_frames_through_a_node_being_disposed",
+        "W7", "A framing walk opening entries below a ghost, whose release may have gone by (spec §7.2, §10.4)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "                if parent.runs_no_more() {\n",
+        "                if false && parent.runs_no_more() {\n",
+        "loom", "a_host_node_is_disposed_as_a_write_frames_the_reader_of_its_output",
     ),
     FaultInjectionTest(
         "W8", "A shutdown not telling the children of the dropped run's propagation windows", "crates/lithia/src/engine/protocol/lifecycle.rs",
@@ -802,14 +803,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        self.protected || reflow_only\n",
         "        self.protected || (false && reflow_only)\n",
         "edge", "flush_returns_while_a_reflow_waits_for_a_run",
-    ),
-    FaultInjectionTest(
-        "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
-        "the child waits for ever (spec §7.2, §10.4)",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,\n",
-        "        Some(_) if child.runs_no_more() => None,\n",
-        "loom", "a_disposal_drops_input_that_waits",
     ),
     FaultInjectionTest(
         "W35", "A reflow that waits for a run which has released holding its propagation window open (spec §7.2, §11.3)",

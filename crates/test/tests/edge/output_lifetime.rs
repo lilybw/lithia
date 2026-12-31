@@ -158,6 +158,31 @@ async fn disposing_an_output_leaves_what_depends_on_it_alone() {
     assert_eq!((*only_y.get(), state_of(&only_y), state_of(&both)), (5, State::Ready, State::Ready));
 }
 
+/// A reader of a disposed output's state reruns for no later run of its host-node: the disposal is no change to run on.
+#[lithia::test]
+async fn a_reader_of_a_disposed_outputs_state_hears_no_more_of_its_host_node() {
+    // Two parents, or the write would go unframed.
+    let (n, step, other): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0), node!(0));
+    let host = node!(|n, step| (x: u32, y: u32) {
+        emit { x: *n.get(), y: *n.get() + *step.get() };
+    });
+    let (runs, in_reader): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let reader: DerivedHandle<u32> = node!(|host.x.node.state() as _state, other| {
+        in_reader.fetch_add(1, Ordering::SeqCst);
+        *other.get()
+    });
+    let reads_y: DerivedHandle<u32> = node!(|host.y| *host.y.get());
+    lithia::testing::settled(&reader).await;
+    lithia::testing::settled(&reads_y).await;
+    let before: u32 = count(&runs);
+    lithia::dispose(&host.x);
+    lithia::flush().await;
+    n.set(2);
+    lithia::flush().await;
+    lithia::testing::settled(&reader).await;
+    assert_eq!((*reads_y.get(), count(&runs)), (2, before));
+}
+
 /// What a disposed output awaited is dropped, its streams end, and its value drops, with the host-node alive.
 #[lithia::test]
 async fn a_disposed_output_lets_go_of_its_load_its_streams_and_its_value() {
