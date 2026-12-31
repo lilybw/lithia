@@ -111,6 +111,37 @@ async fn a_run_that_supersedes_another_keeps_to_the_same_ten_seconds() {
     assert_eq!(dropped.elapsed().as_secs(), 10);
 }
 
+/// A load of an earlier run that hangs may still land, so no emission of the run at work is the last, and the time ends the
+/// node between two of them.
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
+async fn a_load_that_hangs_beside_a_run_that_emits_ends_with_the_ten_seconds() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let beats: Arc<AtomicUsize> = Arc::default();
+    let counts: Arc<AtomicUsize> = beats.clone();
+    let price: SourceHandle<u32> = node!(1).scoped();
+    let rates: SourceHandle<u32> = node!(0);
+    node!(async |price, rates| (slow: u32) {
+        let _: u32 = *price.get();
+        if *rates.get() == 0 {
+            emit { slow: std::future::pending::<u32>() };
+        }
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            emit { node: counts.fetch_add(1, Ordering::SeqCst) };
+        }
+    });
+    sleep(Duration::from_secs(1)).await;
+    rates.set(1);
+    sleep(Duration::from_millis(500)).await;
+    let (dropped, before): (Instant, usize) = (Instant::now(), beats.load(Ordering::SeqCst));
+    drop(price);
+    while lithia::testing::live_nodes().await != base + 1 {
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(dropped.elapsed().as_secs(), 10);
+    assert_eq!(beats.load(Ordering::SeqCst) - before, 10);
+}
+
 /// The nodes of a cycle hold each other, so none is to be culled, and no time limit ends the run at work.
 #[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_cycle_at_work_goes_on_without_a_limit() {
