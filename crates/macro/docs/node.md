@@ -6,6 +6,25 @@ anything else a source node that holds its value. Annotations are optional, so `
 infers `SourceHandle<i32>`. A derived node, and an async source node, needs a tokio runtime to be created
 in, as `tokio::spawn` does; the examples below run under `#[lithia::main]`, which hides in them.
 
+Four declarations are at the root of all others. A body writes nodes with `emit`, in which `node` is the node's own
+value and any other name an output, a node that the body feeds:
+
+```rust
+# use lithia::node;
+# #[lithia::main]
+# async fn main() {
+# async fn load(id: u32) -> String { format!("user {id}") }
+# let (price, count, id) = (node!(3u32), node!(2u32), node!(7u32));
+let user = node!({ emit { node: load(7) } }, { init: String::new() }); // a source node
+let total = node!(|price, count| { emit { node: price.get() * count.get() } }); // a derived node
+let feed = node!((last, seen) { emit { last: load(1), seen: 0 } }); // a source node with outputs
+let page = node!(|id| (status) { emit { node: load(*id.get()), status: 200 } }); // a derived node with an output
+# }
+```
+
+The rest is short for one of them: `node!(5)` for `node!({ emit { node: 5 } })`, a body that ends in a value for one
+that ends in `emit { node: value }`, and fields, `node!(x: 2, y: 3)`, for a node each, `node!(2)` and `node!(3)`, held together.
+
 # Source nodes
 
 ```rust
@@ -26,13 +45,14 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
 ```
 
 - A value is an ordinary expression, evaluated where `node!` is written, so `node!(my_vec)` moves `my_vec`.
-- A bare name that is callable without arguments is called, and a future, or whatever else `.await` takes, is awaited.
-  An async source node stays `Pending` until its first value and takes `init`.
+- A bare name that is callable without arguments is called, and a future, or whatever else `.await` takes, is awaited
+  by the node: it stays `Pending` until the value arrives, and takes `init`. As the last item of a block such a name
+  is a value like any other: write `compute()`.
 - An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
   `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
 - A block that emits is a body that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, and
-  `init`, or its type's default, where it emits nothing. Its `return` and `?` leave the block, and one that awaits is
-  written `async { … }`.
+  `init`, or its type's default, where it emits nothing. Its `return` and `?` leave the block, and it may `.await`,
+  as any body.
 - A value in parentheses is kept as it is: a function, a closure, a future or a handle.
 - `node!(1, 2)` reads `2` as an option and fails to compile; a tuple is written `node!((1, 2))`.
 - The value's type must be known where `node!` is written: `node!(5u32)` or `node!(iter.collect::<Vec<u32>>())`,
@@ -56,8 +76,8 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 # }
 ```
 
-- Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which
-  `as` renames for the body, `b.c as color`. A node's state or error is one too, `|count.node.state() as state|`.
+- Parameters name readable handles in scope: a node, an `Accessor`, or an output or field by its path, `b.c` or `a.b.c`.
+  `as` renames one for the body, `b.c as color`, `count as n`. A node's state or error is one too, `|count.node.state() as state|`.
 - A parameter may carry a type, `|count: SourceHandle<i32>|`, which the macro checks. It may not repeat, nor be a
   pattern, `ref`, `mut` or `_`.
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
@@ -70,12 +90,14 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 - A run that emits nothing leaves the value as it was, and nothing downstream runs. A derived node starts with `init`,
   or its type's default, until its body emits it a value.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
-  async block, `|id| async move { … }`, and one whose value is a future, or whatever else `.await` takes, which it
-  awaits. Such a future owns what it uses, as a source node's does; to borrow a capture, `.await` it in the body.
-- A body in parentheses keeps its value, a future too. A body whose type is written, `|id| -> T { … }`, has a `T` as
-  its value: a future of a `T` that it returns is awaited. A plain body that also returns a value, or leaves by
-  `?`, awaits that future itself, `fetch(id).await`, or is written `async |id|`. The value's type must be known
-  where the body ends: `collect::<Vec<u32>>()`, not `collect()`.
+  async block, `|id| async move { … }`.
+- A future given to a node, returned or emitted, `emit { node: load(1) }`, is awaited by that node while the body goes
+  on. It owns what it uses; to borrow a capture, `.await` it in the body. The node's latest write stands, so another
+  value or another future drops one still awaited.
+- A body in parentheses keeps its value, a future too. A body whose type is written, `|id| -> T { … }`, gives a `T`: a
+  future of a `T` that it returns is awaited. A plain body that also returns a value, or leaves by `?`, awaits that
+  future itself, `fetch(id).await`, or is written `async |id|`. The value's type must be known where the body ends:
+  `collect::<Vec<u32>>()`, not `collect()`.
 - A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
 
 # Outputs and fields
@@ -108,17 +130,25 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 # }
 ```
 
+- An output is a node, and so is a field: each has its own value, state, error, options and lifetime, and is read, depended
+  on, written and disposed of as any other.
 - `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
   body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
   struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
-- `emit { a: v, node: w, … }` is a write of the values it names, together, visible at once: outputs, and `node`, the
-  host-node's own. An output not emitted keeps its value.
+- `emit { a: v, node: w, … }` writes the nodes it names, in order: outputs, and `node`, the host-node's own. Readers see
+  what one `emit` writes together. An output not emitted keeps its value, and one never written yet is `Pending`.
+- A future for an output, `emit { a: load(1) }`, is awaited by that output alone, and goes on when the body ends or runs
+  again, until the output is written again.
+- What a body's run does is its own node's: where it waits or panics, its outputs and fields stay as they are. Only an output
+  whose own `resilience` is `NONE` or `PARTIAL` fails with it, for as long as its host-node is failed.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
+- Fields are evaluated and made in the order written, and a closure among them may name the fields before it.
 - A field's own options follow its value with no comma, `offset: 0 { no_equals }`, or stand in a `node!` that is its
   value; they are those its value takes alone in `node!`. So a struct literal that is a field's value is written in
-  parentheses, `at: (Point { x: 1, y: 2 })`.
-- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Every
+  parentheses, and takes options after them, `at: (Point { x: 1, y: 2 }) { no_equals }`.
+- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Without
+  a type, it is inferred from its emits, `init` or `equals`, and refused where none says it. Every
   handle reserves `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
@@ -146,10 +176,10 @@ let kept: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|ids| {
 
 | Option | Value | Default | Applies to |
 | --- | --- | --- | --- |
-| `init` | an expression of the node's type | the type's default | derived nodes, async source nodes and outputs |
+| `init` | an expression of the node's type | the type's default | nodes and outputs that may be without a value at first |
 | `equals` | a comparator `(&K, &K) -> bool`, or `lithia::eq` | `PartialEq` where `K` has it, except for `()` | all nodes |
 | `no_equals` | none, a flag: every write propagates | off | all nodes |
-| `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | nodes created in a body |
+| `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | all nodes and fields, in a body |
 | `batches` | `WHOLE` or `PARTIAL` | `PARTIAL` | derived nodes |
 | `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes and outputs |
 | `disposed` | `FAIL`, `MASK` or `PEND` | `FAIL` | all nodes |
@@ -199,8 +229,8 @@ let table = node!(|user, name| {
   through it starts again only as what the block names itself changes.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
-- What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind an
-  `Arc`, which is compared by its pointer or its own `==`, and a static. Read it into a local before the `node!`,
+- What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind
+  an `Arc`, which is compared by its pointer or its own `==`, and a static. Read it into a local before the `node!`,
   `let page = *app.page.get();`, and use that.
 
 # Names and errors
