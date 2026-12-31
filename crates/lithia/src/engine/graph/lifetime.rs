@@ -9,7 +9,6 @@ use std::sync::atomic::Ordering;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
-use crate::engine::lifetime::support::trial::Trial;
 use crate::engine::sync::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex};
 
 /// What decides how long a node lives (spec §10.1).
@@ -29,10 +28,8 @@ pub(crate) struct Lifetime {
     pub(crate) support_edges: AtomicU64,
     /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
     pub(crate) blocking_parents: AtomicU64,
-    /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
+    /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks.
     pub(crate) support_flags: AtomicU32,
-    /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
-    pub(crate) trial: Mutex<Option<Arc<Trial>>>,
     /// Set by `.scoped()`: only the node's own handles support it.
     pub(crate) scoped: AtomicBool,
     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
@@ -97,7 +94,6 @@ impl Lifetime {
             support_edges: AtomicU64::new(0),
             blocking_parents: AtomicU64::new(0),
             support_flags: AtomicU32::new(flags),
-            trial: Mutex::new(None),
             scoped: AtomicBool::new(false),
             supportable,
             writing_nodes: Mutex::new(None),

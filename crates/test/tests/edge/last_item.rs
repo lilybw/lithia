@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lithia::options::disposed::{self, Disposed};
-use lithia::{Changes, DerivedHandle, Metadata, Readable, SourceHandle, State, node};
+use lithia::{Changes, DerivedHandle, Metadata, Readable, SourceHandle, State, StateReader, node};
 use lithia_test::until;
 use tokio::sync::Notify;
 
@@ -368,4 +368,27 @@ async fn a_comparison_of_captures_may_wait_for_a_disposal() {
         lithia::flush().await;
         assert!(ended.load(Ordering::SeqCst), "{shows:?}: the disposal waited for the comparison");
     }
+}
+
+/// A node kept only for a last change owes the run it was let go of before: its first handle brings it (spec §7.2).
+#[lithia::test]
+async fn the_first_handle_of_a_node_kept_for_its_last_change_brings_the_run_it_owes() {
+    let (route, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let seen: Arc<AtomicU32> = Arc::default();
+    let kept: Arc<Mutex<Option<StateReader>>> = Arc::default();
+    let page: DerivedHandle<()> = node!(|route| {
+        if *route.get() == 1 {
+            let reader: DerivedHandle<()> = node!(|price| seen.store(*price.get(), Ordering::SeqCst));
+            *kept.lock().unwrap() = Some(reader.node.state());
+        }
+    });
+    lithia::flush().await;
+    price.set(2);
+    lithia::dispose(&price);
+    route.set(2);
+    lithia::flush().await;
+    assert_eq!(seen.load(Ordering::SeqCst), 1, "nothing reaches the replaced reader");
+    let first: Option<StateReader> = kept.lock().unwrap().clone();
+    until(|| seen.load(Ordering::SeqCst) == 2).await;
+    drop((first, page));
 }

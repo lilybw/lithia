@@ -16,7 +16,6 @@ use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
-use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::constant;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support::{flags, rise};
@@ -189,7 +188,7 @@ pub(crate) fn lost(reader: &NodeRef, item: Option<&Arc<LastItem>>, newest: Stamp
             }
             return;
         };
-        let idle: bool = has_nothing_under_way(reader.as_node(), &sched)
+        let idle: bool = !sched.is_at_work(reader.as_node())
             && !owes_itself(reader.as_node(), &sched, newest)
             && !is_held_back_from(reader, &sched, newest);
         if let Some(lost) = lost_parents_mut(&mut sched) {
@@ -267,7 +266,7 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     rise::keep_until_rest(reader);
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     let changing: bool = !reader.runs_no_more()
-        && (!has_nothing_under_way(reader.as_node(), &sched)
+        && (sched.is_at_work(reader.as_node())
             || owes_itself(reader.as_node(), &sched, newest_change_from(reader.as_node(), from)));
     if changing && let Some(runs) = sched.run_state_mut() {
         runs.lost_parents.get_or_insert_default().keeps += 1;
@@ -300,25 +299,11 @@ pub(super) fn newest_change_among(reader: &dyn AnyNode, parent: &NodeRef, counts
 /// Whether nothing is under way or due on `node`, locked as `sched`, and it has run on the last item of each parent it
 /// lost, or failed with its parents instead.
 pub(crate) fn is_at_rest(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
-    has_nothing_under_way(node, sched)
+    !sched.is_at_work(node)
         && lost_parents(sched).is_none_or(|lost: &LostParents| {
             lost.undelivered == 0
                 && !lost.last_items.iter().any(|(_, stamp): &(Arc<LastItem>, Stamp)| owes_itself(node, sched, *stamp))
         })
-}
-
-/// Whether no run of `node`, locked as `sched`, is under way, queued or owed, and no load.
-fn has_nothing_under_way(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
-    sched.run_state().is_some_and(|runs: &RunSchedule| {
-        runs.run_in_flight.is_none()
-            && runs.handover.is_empty()
-            && runs.entries.is_empty()
-            && !runs.first_poll_is_due()
-            && !runs.owes_a_run
-    }) && !sched.queued
-        && !sched.creation_undelivered
-        && !node.every_visible_state().any(VisibleState::holds_a_load)
-        && node.lifetime().loads_landing.load(Ordering::SeqCst) == 0
 }
 
 /// Whether the node locked as `sched` has yet to run on a change of the stamp `newest`; one its parents fail runs on none.
@@ -342,6 +327,8 @@ fn lost_parents_mut(sched: &mut SchedulingState) -> Option<&mut LostParents> {
     sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.as_deref_mut())
 }
 
+/// Whether the node is supported; under its scheduling lock, as a fall taken back clears the flag for a moment.
 fn is_supported(node: &dyn AnyNode) -> bool {
+    let _sched: SchedulingLockGuard<'_> = node.scheduling().lock();
     node.lifetime().support_flags.load(Ordering::SeqCst) & flags::SUPPORTED != 0
 }

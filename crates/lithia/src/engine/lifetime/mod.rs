@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! How long nodes live: operations, support and trials, disposal and teardown, and deferred drops (spec §10).
+//! How long nodes live: operations, support, disposal and teardown, and deferred drops (spec §10).
 
 pub(crate) mod constant;
 pub(crate) mod dispose;

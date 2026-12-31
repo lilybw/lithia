@@ -13,7 +13,7 @@ use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
-use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::last_item;
@@ -146,19 +146,16 @@ impl AfterUnlock {
         }
     }
 
-    /// Takes `sched`'s generation, let go of after the step's locks are released; what it lets go of takes back its
-    /// creation edges now, under `sched`'s lock (H1 of `Lifetimes.tla`).
+    /// Takes `sched`'s generation, let go of after the step's locks are released.
     #[inline(always)]
     pub(super) fn take_generation(&mut self, sched: &mut SchedulingState) {
-        let let_go: LetGo = sched.take_generation(&mut self.released);
-        crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
+        sched.take_generation(&mut self.released);
     }
 
     /// Lets go of `sched`'s holdover after the step's locks are released, as `take_generation` does its generation.
     #[inline(always)]
     pub(super) fn drain_holdover(&mut self, sched: &mut SchedulingState) {
-        let let_go: LetGo = sched.drain_holdover(&mut self.released);
-        crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
+        sched.drain_holdover(&mut self.released);
     }
 
     /// Holds `node` until the step's other references go, unless dropping it frees nothing.

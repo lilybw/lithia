@@ -12,8 +12,8 @@ use crate::engine::diag;
 use crate::engine::graph::node::{AnyNode, Node, NodeRef, Parents};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::scheduling::SchedulingState;
 use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedList};
-use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
@@ -88,8 +88,7 @@ fn end_scheduling(sched: &mut SchedulingState) -> EndedScheduling {
     sched.subscribers.clear();
     sched.trace.clear();
     let mut generation: Vec<NodeRef> = Vec::new();
-    let let_go: LetGo = sched.release_all(&mut generation);
-    support::edges::creations_lost(&generation, let_go);
+    sched.release_all(&mut generation);
     tokens.close();
     EndedScheduling { generation, lost_parents, registered: sched.registered }
 }

@@ -80,10 +80,9 @@ impl Held for NodeHandle {
 /// Counts `count` more outside handles of `held`, which anchor its node, and for an output, hold what depends on it.
 pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
     support::rise::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
-    if let Some(output) = held.output()
-        && output.anchors.fetch_add(count, Ordering::SeqCst) == 0
-    {
-        crossed_zero(held, output);
+    if let Some(output) = held.output() {
+        output.anchors.fetch_add(count, Ordering::SeqCst);
+        settle_own_count(held, output);
     }
 }
 
@@ -94,20 +93,20 @@ pub(crate) fn drop_outside<P: Held>(held: &P) {
         let before: usize = output.anchors.fetch_sub(1, Ordering::SeqCst);
         debug_assert!(before > 0, "lithia: an output's handle dropped a count it did not hold");
         if before == 1 {
-            crossed_zero(held, output);
+            settle_own_count(held, output);
         }
     }
-    let before: usize = held.as_node().lifetime().anchors.fetch_sub(1, Ordering::SeqCst) & !support::RISING;
+    let before: usize = held.as_node().lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
     debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
     if before == 1 {
         support::counts::note_last_anchor_fell(held.handle().node);
     }
 }
 
-/// The count of outside handles of `held`, an `output`, crossed zero: if it is scoped or its host-node disposed, what
-/// depends on it stops or goes on.
-fn crossed_zero<P: Held>(held: &P, output: &OutputLifetime) {
-    crate::engine::sync::fence(Ordering::SeqCst);
+/// An outside handle of `held`, an `output`, came, or its last one went: if it is scoped or its host-node disposed, what
+/// depends on it goes on or stops.
+fn settle_own_count<P: Held>(held: &P, output: &OutputLifetime) {
+    crate::engine::sync::seq_cst_handshake();
     if (output.scoped.load(Ordering::SeqCst) || held.as_node().visible_state().is_ghost())
         && let NodeHandle { node, output_index: Some(index), .. } = held.handle()
     {

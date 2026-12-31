@@ -596,3 +596,19 @@ fn plain_sources_drop_their_values_on_their_own_runtime() {
     let seen: Vec<Option<tokio::runtime::Id>> = seen.lock().unwrap().clone();
     assert_eq!(seen, vec![Some(b_id), Some(b_id)]);
 }
+
+// `live_nodes` waits for the polls it meets to end, not for a moment in which a loop is not being polled.
+#[lithia::test]
+async fn live_nodes_are_counted_beside_a_loop_that_is_nearly_always_polled() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let rounds: SourceHandle<u32> = node!(0);
+    let _round: SourceHandle<()> = node!(async {
+        loop {
+            rounds.update(|n: &u32| n + 1);
+            std::thread::sleep(Duration::from_millis(5));
+            tokio::task::yield_now().await;
+        }
+    });
+    lithia_test::until(|| *rounds.get() >= 2).await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+}
