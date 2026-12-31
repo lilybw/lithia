@@ -225,8 +225,10 @@ Other design decisions:
   publishes values as it goes with `emit { node: value }`, or emits none, as a filter does. Pending and failed are states of a node, and a panic fails its node, not the
   program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
   that depends on one reruns only when it changes.
-- No owners: a node lives while something outside lithia can still make it run. Nodes created inside
-  a body are rebuilt on each run, or kept with `{ key: … }`, which reruns only those whose inputs changed.
+- No owners: a node is culled unless it has potential to change. A node that is to be culled, but is still
+  running, is culled after its next emission, or 10 seconds, whichever comes first. Nodes that hold each
+  other live on. Nodes created inside a body are rebuilt on each run, or kept with `{ key: … }`, which reruns
+  only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on
   [TLA+ models](docs/tla) of scheduling and lifetimes. [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
   lists every check.
