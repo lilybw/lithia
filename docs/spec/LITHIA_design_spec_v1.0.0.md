@@ -281,7 +281,7 @@ derived = [ "async" ], [ "move" ], inputs,
 
 **Bodies.**
 
-- A source node's block runs once, as the node is made. A block that emits is a body: its `return` and `?` leave the block. A block that emits nothing is a value like any other, and a value cannot leave the function around `node!`: compute it before, `let value = load()?; node!(value)` (4.6).
+- A source node's block runs once, as the node is made. A block that emits is a body: its `return` and `?` leave the block, and it may `.await`. A block that emits nothing is a value like any other, and a value cannot leave the function around `node!`: compute it before, `let value = load()?; node!(value)` (4.6).
 - A body is async by what it does, never by how it is marked (Effectively Monochrome, 1). One with an `.await` of its own is async, a macro's arguments included, and so is one with a `select!`, `join!` or `try_join!`, which await by themselves (a `crossbeam` path's `select!` blocks instead, and does not count). An `async { … }` block is an async body too, `|id| async move { … }` as well. Writing `async |…|` is never needed.
 - An async body runs in a task of its own, is `Pending` while it waits, and is replaced by newer input (section 8). A body without an `.await` runs at once, borrows what it likes, and hands over what is to be awaited.
 - `|x| name { … }` is an output with a body (3.7), so a struct literal as a body goes in parentheses, `|x| (Point { x: 1, y: 2 })` (Case CF).
@@ -325,9 +325,9 @@ A field that is a `node!` of its own takes its options there, `x: node!(5, { no_
 let editor = node!(|user, name| {
     let id: u32 = *user.get();
     // The table is kept through every run, and so is the `size` a reader has set.
-    let table = node!(title: name.get().clone(), size: 20, { key: "table" });
+    let table = node!(title: (*name.get()).clone(), size: 20, { key: "table" });
     // Only the draft is kept, for as long as the user is the same. `title` is made anew.
-    let form = node!(title: name.get().clone(), draft: String::new() { key: id });
+    let form = node!(title: (*name.get()).clone(), draft: String::new() { key: id });
     // The list is kept, and its `page` starts over with each user.
     let list = node!(rows: 20, page: 1 { key: id }, { key: "list" });
 });
@@ -622,7 +622,7 @@ Handles state how a node is reached, not how long it lives: a node with a body n
 
 Generic code reaches a node's identity through `Identified` and its state, error and site through `Metadata`, `fn failed(n: &impl Metadata) -> bool`. Every handle, view, reader and sub-graph is `Identified`, a `Setter` and an `Unsettable` too, and whatever is `Readable` implements `Metadata`, a reader included, whose metadata is that of the node it reads. Their methods are the `node`'s (above): a sub-graph's are its host-node's. Imported, as the prelude imports them, they reach a sub-graph's host-node from the sub-graph itself, `rect.id()` and `rect.site()`, though it keeps no such method of its own; a subtle's field of the same name is still the field. `DisposedError` displays as "the node was disposed".
 
-Handles have no `==`; `id()` tells whether two reach one node. Every handle and view has it, inherent or through its `node`. It returns its node's `NodeId` (5.1), the same through each handle and view of one node. A sub-graph's and a named type's `node.id()` is its host-node's; an `Unsettable`'s is the node it stands for, though it holds no handle of it; and an output's is its own, since an output is a node to whoever uses it (3.7). `NodeId` is `Copy`, `Eq`, `Ord` and `Hash`, so ids are map keys, and displays as its number. A view converts from the handle that grants it, by value or by reference, as its `accessor()` or `setter()` makes it: `Accessor<K>` from a `SourceHandle<K>` or a `DerivedHandle<K>`, and `Setter<K>` from a `SourceHandle<K>`, so `let reader: Accessor<u32> = (&count).into();`; a named type's views convert from a reference to it, `PosAccessor::from(&pos)` and `PosSetter::from(&pos)`, and an unnamed sub-graph's read-only view from a reference to it, `let view: SubGraph<_, _> = (&rect).into();`, whose set-only view, a type rustc cannot tell apart from it, has no such conversion. No conversion runs the other way (No upgrades, below).
+Handles have no `==`; `id()` tells whether two reach one node. Every handle and view has it, inherent or through its `node`, the same through each (5.1); an `Unsettable`'s is the node it stands for, though it holds no handle of it. `NodeId` is `Copy`, `Eq`, `Ord` and `Hash`, so ids are map keys, and displays as its number. A view converts from the handle that grants it, by value or by reference, as its `accessor()` or `setter()` makes it: `Accessor<K>` from a `SourceHandle<K>` or a `DerivedHandle<K>`, and `Setter<K>` from a `SourceHandle<K>`, so `let reader: Accessor<u32> = (&count).into();`; a named type's views convert from a reference to it, `PosAccessor::from(&pos)` and `PosSetter::from(&pos)`, and an unnamed sub-graph's read-only view from a reference to it, `let view: SubGraph<_, _> = (&rect).into();`, whose set-only view, a type rustc cannot tell apart from it, has no such conversion. No conversion runs the other way (No upgrades, below).
 
 A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and state too, never by its value; a `NodeOf`'s is its handle's. `Display` prints the value: `SourceHandle`, `DerivedHandle`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed: FAIL` prints `DisposedError`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
 
@@ -911,7 +911,7 @@ An output takes these options, each its own and none taken over from its host-no
 | `init` | its value until it is first written, or its type's default (4.4) |
 | `equals`, `no_equals` | as for any node (6.4); its first emit is compared with that first value |
 | `disposed` | what is seen once the output itself is disposed of (10.5) |
-| `resilience` | whether its host-node's failure reaches it: `COMPLETE`, the default, never; `PARTIAL` and `NONE`, it fails with it |
+| `resilience` | whether its host-node's failure reaches it (above) |
 
 **Fields.**
 
@@ -1162,7 +1162,7 @@ A named site (4.3) builds the named type `types!()` defines in place of that loc
 
 ### 4.6 Compile errors
 
-Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault. `node!` reports the first error it finds; where one check finds several of one kind, such as unknown or misplaced options, it reports them together (`every_error_reported.rs`). A compile-fail test in `lithia-validation` covers every row (`tests/compile_errors`, grouped by what the error is about, each beside the compiler output it expects); these tests also fixed which message rustc shows where the spec left it open. Two kinds of row are exceptions. `start_paused` without the `test-util` feature has no test, since those tests build lithia with that feature, which `lithia-test` turns on for them. Unit tests of the macro check the errors of `types!()` and `node!` that no compile-fail program shows: those for a node path, for names the types define that coincide, for a nested type's module and name, for a module that declares `lithia_types`, for a named site whose tokens are not its file's, for no file and for a file it cannot read. A pass test (`tests/compiles`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
+Each of these inputs gets a dedicated message instead of a generic parse or trait error, pointing at the token at fault. `node!` reports the first error it finds; where one check finds several of one kind, such as unknown or misplaced options, it reports them together (`every_error_reported.rs`). A compile-fail test in `lithia-validation` covers every row (`tests/compile_errors`, grouped by what the error is about, each beside the compiler output it expects); these tests also fixed which message rustc shows where the spec left it open. Two kinds of row are exceptions. `start_paused` without the `test-util` feature has no test, since those tests build lithia with that feature, which `lithia-test` turns on for them, and nor has a returned future of another type than the node's written one. Unit tests of the macro check the errors of `types!()` and `node!` that no compile-fail program shows: those for a node path, for names the types define that coincide, for a nested type's module and name, for a module that declares `lithia_types`, for a named site whose tokens are not its file's, for no file, for a file it cannot read and for a struct literal right after a node's own type. A pass test (`tests/compiles`) checks that a bare `node!(…);` statement compiles under `#![deny(warnings)]`.
 
 | Input | Message |
 | --- | --- |
