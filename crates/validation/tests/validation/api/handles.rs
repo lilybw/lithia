@@ -1,14 +1,60 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CL: a node's state and error are read, depended on and streamed apart: a reader of either reruns only when
-//! it changes, a reader of the value for neither, and the error is kept while a rerun is pending (spec §3.4).
+//! What a handle does: modify, reflow, streams, state and error.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedHandle, Failure, SourceHandle, State, StateReader, node};
+use lithia::{Changes, DerivedHandle, Failure, Ref, SourceHandle, State, StateReader, node};
 
+/// Case V: reflow reruns children on an equal value (spec §3.5).
+#[lithia::test]
+async fn case_v_reflow() {
+    let a: SourceHandle<i32> = node!(1, { equals: lithia::eq });
+    let runs: SourceHandle<u32> = node!(0);
+    let _child: DerivedHandle<()> = node!(|a| runs.update(|n: &u32| n + 1));
+    lithia::flush().await;
+    a.set(1); // equal, so nothing propagates
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 1);
+    lithia::reflow(&a); // raises the version: the child reruns on the same value
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 2);
+}
+
+/// Case Y: `changes()` yields the current value first and ends at disposal (spec §3.6).
+#[lithia::test]
+async fn case_y_changes() {
+    let n: SourceHandle<u32> = node!(1);
+    let mut stream: Changes<u32> = n.changes();
+    assert_eq!(*stream.next().await.unwrap(), 1); // the current value first
+    n.set(2);
+    assert_eq!(*stream.next().await.unwrap(), 2);
+    lithia::dispose(&n);
+    assert!(stream.next().await.is_none()); // the stream ends with the node (spec §10.5)
+}
+
+/// Case Z: `modify` publishes a changed copy (spec §6.1).
+#[lithia::test]
+async fn case_z_modify() {
+    let history: SourceHandle<Vec<u32>> = node!(Vec::new(), { equals: lithia::eq });
+    let runs: SourceHandle<u32> = node!(0);
+    let _watch: DerivedHandle<()> = node!(|history| runs.update(|n: &u32| n + 1));
+    lithia::flush().await;
+    let before: Ref<Vec<u32>> = history.get();
+    history.modify(|v: &mut Vec<u32>| v.push(1));
+    lithia::flush().await;
+    assert_eq!(*history.get(), vec![1]);
+    assert!(before.is_empty()); // a reader's old value never changes under it (spec §6.1)
+    assert_eq!(*runs.get(), 2);
+    history.modify(|_v: &mut Vec<u32>| {}); // an equal result propagates nothing (spec §6.4)
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 2);
+}
+
+/// Case CL: a node's state and error are read, depended on and streamed apart: a reader of either reruns only when
+/// it changes, a reader of the value for neither, and the error is kept while a rerun is pending (spec §3.4).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_cl_state_and_error() {
     let n: SourceHandle<u32> = node!(4);

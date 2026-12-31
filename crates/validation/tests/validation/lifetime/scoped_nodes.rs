@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case AT: per-request memos (spec §10.1, §12).
+//! Nodes with .scoped().
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{DerivedHandle, SourceHandle, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 use lithia_test::until;
 
 use crate::common::bump;
@@ -42,6 +42,7 @@ async fn handler(rates: &SourceHandle<f64>, metrics: &SourceHandle<u32>, hang: b
     *price.get()
 }
 
+/// Case AT: per-request memos (spec §10.1, §12).
 #[lithia::test]
 async fn case_at_per_request_memos() {
     let _ = lithia_test::events(); // collect from the start
@@ -93,4 +94,79 @@ async fn case_at_per_request_memos() {
     rates.set(4.0);
     lithia::flush().await;
     assert_eq!(*metrics.get(), before); // also freed when the future is cancelled
+}
+
+type Slot = Arc<Mutex<Option<DerivedHandle<()>>>>;
+
+/// Case BA: a scoped child kept by its run's value lives exactly as long as that value (spec §10.2).
+#[lithia::test]
+async fn case_ba_a_scoped_child_lives_as_long_as_the_value() {
+    let tick: SourceHandle<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let base: usize = lithia::testing::live_nodes().await;
+    let holder: DerivedHandle<Slot> = node!(|tick| {
+        let _ = tick.get();
+        Arc::new(Mutex::new(Some(
+            node!(|other| {
+                let _ = other.get();
+                runs.update(bump);
+            })
+            .scoped(),
+        )))
+    }); // the run releases the child at once
+    lithia::flush().await;
+    other.set(1);
+    lithia::flush().await;
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (2, base + 2));
+    let slot: Slot = (*holder.get()).clone();
+    drop(slot.lock().unwrap().take());
+    assert_eq!(lithia::testing::live_nodes().await, base + 1); // the value let go of it, so it is gone
+    other.set(2);
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 2);
+}
+
+struct Widget {
+    watch: DerivedHandle<()>,
+}
+
+impl Widget {
+    fn new(count: &SourceHandle<u32>, runs: &SourceHandle<u32>) -> Widget {
+        let (count, runs): (SourceHandle<u32>, SourceHandle<u32>) = (count.clone(), runs.clone());
+        Widget {
+            watch: node!(|count| {
+                let _ = count.get();
+                runs.update(bump);
+            })
+            .scoped(),
+        }
+    }
+}
+
+/// Case BB: an effect owned by a struct field through `.scoped()` (spec §10.2).
+#[lithia::test]
+async fn case_bb_a_scoped_field() {
+    let count: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let base: usize = lithia::testing::live_nodes().await;
+    let widget: Widget = Widget::new(&count, &runs);
+    lithia::flush().await;
+    count.set(1);
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 2);
+    drop(widget); // stops the effect
+    count.set(2);
+    lithia::flush().await;
+    assert_eq!((*runs.get(), lithia::testing::live_nodes().await), (2, base));
+    let widget: Widget = Widget::new(&count, &runs);
+    lithia::flush().await;
+    let kept: DerivedHandle<()> = widget.watch.clone();
+    drop(widget);
+    count.set(3);
+    lithia::flush().await;
+    assert_eq!(*runs.get(), 4); // the clone keeps it running
+    assert!(kept.node.state().get() == State::Ready, "no ghost");
+    drop(kept);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }

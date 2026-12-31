@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case N: node created mid-propagation: it runs once, with its parents settled (spec §7.1, §7.2).
+//! Nodes made by a body, and when they run.
 
 use std::sync::{Arc, Mutex, mpsc};
 
 use lithia::{DerivedHandle, SourceHandle, node};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+/// Case N: node created mid-propagation: it runs once, with its parents settled (spec §7.1, §7.2).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_n_created_mid_propagation() {
     // The bodies wait on the test, never on each other (spec §11). `slow` lives on a runtime of its
@@ -63,4 +64,23 @@ impl Drop for Other {
             runtime.shutdown_background();
         }
     }
+}
+
+/// Case BR: a creator decides its children before they run: a keyed child runs only with its captures
+/// (spec §7.2, §10.1).
+#[lithia::test]
+async fn case_br_creator_order() {
+    let input: SourceHandle<u32> = node!(0);
+    let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
+    let _creator: DerivedHandle<()> = node!(|input| {
+        let label: u32 = *input.get();
+        node!(|input| seen.lock().unwrap().push((*label, *input.get())), { key: 0u8 });
+    });
+    lithia::flush().await;
+    for value in 1..=3u32 {
+        input.set(value);
+        lithia::flush().await;
+    }
+    // Never the old label with the new input, and one run per change.
+    assert_eq!(*seen.lock().unwrap(), [(0, 0), (1, 1), (2, 2), (3, 3)]);
 }

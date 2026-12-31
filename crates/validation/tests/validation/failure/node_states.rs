@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CP: a run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready`
-//! first, to a reader on another runtime (spec §7.3, §9.2).
+//! The states a failing node passes through.
 
 use std::sync::{Arc, Mutex};
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
 
+/// Case CP: a run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready`
+/// first, to a reader on another runtime (spec §7.3, §9.2).
 #[test]
 fn case_cp_runtime_shutdown_fails_its_runs() {
     let rt_a: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();

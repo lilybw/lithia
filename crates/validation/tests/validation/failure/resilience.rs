@@ -1,14 +1,93 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BT: a child failed through a parent that recovers is restored without running if its last value still matches
-//! its inputs, and runs if not (spec §7.2, §9.2).
+//! Panics, failed parents, and how a node recovers.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use lithia::{DerivedHandle, SourceHandle, State, node};
+use lithia::{DerivedHandle, Failure, SourceHandle, State, node};
 use tokio::sync::watch;
+
+/// Case E: panic, recovery and resilience (spec §9).
+#[lithia::test]
+async fn case_e_panic_and_resilience() {
+    let n: SourceHandle<i32> = node!(1);
+    let inv: DerivedHandle<i32> = node!(|n| 100 / *n.get());
+    let strict: DerivedHandle<i32> = node!(|inv| *inv.get() + 1, { resilience: NONE });
+    let lenient: DerivedHandle<i32> = node!(|inv| *inv.get() + 2);
+    lithia::flush().await;
+
+    n.set(0); // integer division by zero panics
+    lithia::flush().await;
+    assert!(inv.node.state().get() == State::Failed);
+    assert_eq!(*inv.get(), 100); // last successful value kept
+    assert!(strict.node.state().get() == State::Failed);
+    assert!(lenient.node.state().get() == State::Ready);
+
+    n.set(4);
+    lithia::flush().await;
+    assert_eq!((*inv.get(), *strict.get()), (25, 26));
+    assert!(strict.node.state().get() == State::Ready);
+}
+
+/// Case AB: `resilience: PARTIAL` fails only when every parent has failed (spec §9.2).
+#[lithia::test]
+async fn case_ab_partial_resilience() {
+    let a: SourceHandle<i32> = node!(1);
+    let b: SourceHandle<i32> = node!(1);
+    let inv_a: DerivedHandle<i32> = node!(|a| 100 / *a.get());
+    let inv_b: DerivedHandle<i32> = node!(|b| 100 / *b.get());
+    let sum: DerivedHandle<i32> = node!(|inv_a, inv_b| *inv_a.get() + *inv_b.get(), { resilience: PARTIAL });
+    lithia::flush().await;
+    a.set(0); // one parent fails
+    lithia::flush().await;
+    assert!(sum.node.state().get() == State::Ready);
+    b.set(0); // now every parent has
+    lithia::flush().await;
+    assert!(sum.node.state().get() == State::Failed);
+}
+
+/// Case AD: a ghost under `disposed: MASK` or `PEND` fails no child, whatever its resilience (spec §9.2, §10.5).
+#[lithia::test]
+async fn case_ad_kept_ghosts_fail_no_child() {
+    let masked: SourceHandle<i32> = node!(1, { disposed: MASK });
+    let pending: SourceHandle<i32> = node!(2, { disposed: PEND });
+    let k: SourceHandle<i32> = node!(10);
+    let strict: DerivedHandle<i32> =
+        node!(|masked, pending, k| *masked.get() + *pending.get() + *k.get(), { resilience: NONE });
+    lithia::flush().await;
+    lithia::dispose(&masked);
+    lithia::dispose(&pending); // `strict` survives through `k` (spec §10.4)
+    k.set(20);
+    lithia::flush().await;
+    assert_eq!(*strict.get(), 23); // both ghosts read their last values
+    assert!(strict.node.state().get() == State::Ready);
+}
+
+/// Case AE: a panicking body still propagates its writes (spec §6.2, §9.1).
+#[lithia::test]
+async fn case_ae_panic_still_propagates_writes() {
+    let go: SourceHandle<bool> = node!(false);
+    let log: SourceHandle<Vec<&'static str>> = node!(Vec::new());
+    let faulty: DerivedHandle<()> = node!(|go| {
+        if *go.get() {
+            log.update(|v: &Vec<&'static str>| {
+                let mut w: Vec<&'static str> = v.clone();
+                w.push("before the panic");
+                w
+            });
+            panic!("boom");
+        }
+    });
+    let seen: SourceHandle<usize> = node!(0);
+    let _reader: DerivedHandle<()> = node!(|log| seen.set(log.get().len()));
+    lithia::flush().await;
+    go.set(true);
+    lithia::flush().await;
+    assert_eq!(*seen.get(), 1); // the write before the panic propagated (spec §6.2)
+    assert!(faulty.node.state().get() == State::Failed);
+}
 
 /// Waits until `gate` is open.
 async fn opened(gate: &watch::Sender<bool>) {
@@ -16,6 +95,8 @@ async fn opened(gate: &watch::Sender<bool>) {
     receiver.wait_for(|open: &bool| *open).await.expect("the sender outlives the wait");
 }
 
+/// Case BT: a child failed through a parent that recovers is restored without running if its last value still matches
+/// its inputs, and runs if not (spec §7.2, §9.2).
 #[lithia::test]
 async fn case_bt_resilience_recovers_by_state() {
     let n: SourceHandle<i32> = node!(1);
@@ -461,4 +542,41 @@ async fn a_node_under_partial_reruns_if_it_had_panicked_when_its_parent_failed()
     n.set(3); // and recovers to the value that refuses `child`
     lithia::flush().await;
     assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (3, State::Failed));
+}
+
+/// Case CR: a node its parents keep failing keeps its failure while the causes stay the same failures, so its error
+/// does not change and no reader of it reruns (spec §9.2).
+#[lithia::test]
+async fn case_cr_failure_kept_while_causes_stay() {
+    let n: SourceHandle<u32> = node!(1);
+    let q: SourceHandle<u32> = node!(0);
+    let failing: DerivedHandle<u32> = node!(|n| {
+        let value: u32 = *n.get();
+        assert!(value == 0, "the parent refuses {value}");
+        value
+    });
+    let strict: DerivedHandle<u32> = node!(|failing, q| *failing.get() + *q.get(), { resilience: NONE });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let reader: DerivedHandle<bool> = node!(|strict.node.error() as error| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        error.get().is_some()
+    });
+    lithia::flush().await;
+    assert!(*reader.get(), "failed through its parent");
+    let failure: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    let ran: u32 = runs.load(Ordering::SeqCst);
+    for value in 1..=3 {
+        q.set(value); // reaches the child, whose parent still fails with the same failure
+        lithia::flush().await;
+        assert_eq!(*strict.node.state().get(), State::Failed, "{value}");
+    }
+    let kept: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    assert!(matches!((&failure, &kept), (Some(was), Some(is)) if Arc::ptr_eq(was, is)), "the failure is kept");
+    assert_eq!(runs.load(Ordering::SeqCst), ran, "the error's reader did not rerun for the same failure");
+    // A different failure replaces it.
+    n.set(2);
+    lithia::flush().await;
+    let changed: Option<Arc<Failure>> = (*strict.node.error().get()).clone();
+    assert!(matches!((&failure, &changed), (Some(was), Some(is)) if !Arc::ptr_eq(was, is)));
+    drop((n, reader));
 }

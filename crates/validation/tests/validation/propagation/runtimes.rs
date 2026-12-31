@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case AG: a graph spanning two runtimes (spec §11.3).
+//! Graphs on several runtimes, and one that shuts down.
 
 use lithia::{DerivedHandle, SourceHandle, node};
 
+/// Case AG: a graph spanning two runtimes (spec §11.3).
 #[test]
 fn case_ag_graph_across_runtimes() {
     let rt_a: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();

@@ -720,7 +720,7 @@ was named beside the model the code ran). The frame rule is the one the
 A failure through the parents is a state, not the end of a run (9.2): the child's run goes on, and is the node's last run
 as the parents recover, so a value that matches its inputs shows again without another. Only what the stamps don't ask
 for is owed, a reflow or a forced rerun the failure prevented, which 7.2 makes runnable whatever they say. Tests in
-`crates/validation/tests/validation/bt_resilience_recovers_by_state.rs` and beside `decide` and `start_run`. Undoing each
+`crates/validation/tests/validation/failure/resilience.rs` (Case BT) and beside `decide` and `start_run`. Undoing each
 rule:
 
 | Undone | Fails | Model | States, time |
