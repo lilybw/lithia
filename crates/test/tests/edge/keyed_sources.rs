@@ -333,57 +333,140 @@ async fn a_load_that_names_a_changing_local_goes_by_all_that_the_block_uses() {
     }
 }
 
-/// A list of what a load is made from, which a block changes by a method before it loads.
-#[derive(Clone, PartialEq, Default)]
-struct Pages(Vec<u32>);
+/// Ten times the page, as `load` gives it.
+async fn load_page(page: Page) -> u32 {
+    page.0 * 10
+}
 
-impl Pages {
-    /// The first page loaded, in a block that changes its own `self`.
-    fn first_loaded(mut self, page: u32) -> SourceHandle<u32> {
-        let store = node!(
-            (first) {
-                self.0.push(page);
-                emit { first: load(Arc::default(), self.0[0]) };
-            },
-            { key: 1u8 }
-        );
-        store.first.clone()
+fn turn(page: &mut Page, to: u32) {
+    page.0 = to;
+}
+
+/// What a load is made from, whose block changes it in one way or another.
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Page(u32);
+
+impl Page {
+    fn turn(&mut self, to: u32) -> bool {
+        self.0 = to;
+        true
     }
 
-    fn assigned_loaded(mut self, page: u32) -> SourceHandle<u32> {
-        let store = node!(
-            (first) {
-                self.0 = vec![page];
-                emit { first: load(Arc::default(), self.0[0]) };
-            },
-            { key: 2u8 }
-        );
-        store.first.clone()
+    /// Loads by its own `self`: as it is, changed by a method, and assigned to.
+    fn loaded_by_itself(mut self, to: u32) -> Vec<SourceHandle<u32>> {
+        let page: Page = Page(to);
+        vec![
+            page.loaded(),
+            node!((a) { self.turn(to); emit { a: load_page(self) } }, { key: "self.method()" }).a.clone(),
+            node!((a) { self.0 = to; emit { a: load_page(self) } }, { key: "self.field =" }).a.clone(),
+        ]
+    }
+
+    fn loaded(self) -> SourceHandle<u32> {
+        node!((a) { emit { a: load_page(self) } }, { key: "self" }).a.clone()
     }
 }
 
-/// A method called as a statement changes what it is called on, `self` too, as an assignment does.
+/// Its arguments are no expressions.
+macro_rules! json {
+    ({ $name:literal: $value:expr }) => {
+        ($name, $value).1
+    };
+}
+
+/// Statements of another's, whose `let`s the block sees.
+macro_rules! bindings {
+    ($($statements:tt)*) => { $($statements)* };
+}
+
+/// However a block comes from `x` to what its load names, the load follows `x`: one case for each way, under its key.
 #[lithia::test]
-async fn a_load_of_what_a_method_of_the_block_changed_starts_again() {
+async fn a_load_follows_what_its_block_makes_it_from() {
     let (x, _): (SourceHandle<u32>, SourceHandle<u32>) = read();
     let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
-        let page: u32 = *x.get();
-        let mut pages: Pages = Pages::default();
-        let store = node!(
-            (first) {
-                pages.0.push(page);
-                emit { first: load(Arc::default(), pages.0[0]) };
-            },
-            { key: 0u8 }
-        );
-        vec![store.first.clone(), Pages::default().first_loaded(page), Pages::default().assigned_loaded(page)]
+        let to: u32 = *x.get();
+        let [mut turned, mut deeper, mut assigned, mut lent]: [Page; 4] = Default::default();
+        let (zero, mut count): (u32, u32) = (0, 0);
+        let mut loads: Vec<SourceHandle<u32>> = vec![
+            node!((a) { turned.turn(to); emit { a: load_page(turned) } }, { key: "method" }).a.clone(),
+            node!((a) { if to > 0 { { deeper.turn(to); } } emit { a: load_page(deeper) } }, { key: "deeper" })
+                .a
+                .clone(),
+            node!((a) { assigned = Page(to); emit { a: load_page(assigned) } }, { key: "=" }).a.clone(),
+            node!((a) { turn(&mut lent, to); emit { a: load_page(lent) } }, { key: "&mut" }).a.clone(),
+            node!((a) { count += to; emit { a: load_page(Page(count)) } }, { key: "+=" }).a.clone(),
+            node!(
+                (a) {
+                    let mut own: Page = Page::default();
+                    let _turned: bool = own.turn(to);
+                    emit { a: load_page(own) }
+                },
+                { key: "let mut" }
+            )
+            .a
+            .clone(),
+            node!((a) { let (zero, _) = (zero + to, 0); emit { a: load_page(Page(zero)) } }, { key: "pattern" })
+                .a
+                .clone(),
+            node!(
+                (a) {
+                    let own: u32 = to;
+                    {
+                        let own: u32 = 0;
+                        let _ = own;
+                    }
+                    emit { a: load_page(Page(own)) }
+                },
+                { key: "shadowed" }
+            )
+            .a
+            .clone(),
+            node!((a) { let by = |more: u32| Page(to + more); emit { a: load_page(by(0)) } }, { key: "closure" })
+                .a
+                .clone(),
+            node!(
+                (a) {
+                    let own: u32 = to;
+                    macro_rules! own_page {
+                        () => {
+                            load_page(Page(own))
+                        };
+                    }
+                    emit { a: own_page!() }
+                },
+                { key: "macro_rules!" }
+            )
+            .a
+            .clone(),
+            node!((a) { let own: u32 = to; emit { a: load_page(Page(json!({ "own": own }))) } }, { key: "json!" })
+                .a
+                .clone(),
+            node!((a) { bindings! { let own: u32 = to; } emit { a: load_page(Page(own)) } }, { key: "bindings!" })
+                .a
+                .clone(),
+            node!(
+                (_a) {
+                    emit { _a: 0u32 };
+                    if to == 1 {
+                        return load_page(Page(1));
+                    }
+                    load_page(Page(2))
+                },
+                { key: "return" }
+            )
+            .node
+            .handle()
+            .clone(),
+        ];
+        loads.extend(Page::default().loaded_by_itself(to));
+        loads
     });
     lithia::flush().await;
     let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    assert_eq!(held_by(&made).await, [10, 10, 10]);
+    assert_eq!(held_by(&made).await, [10; 16]);
     x.set(2);
     lithia::flush().await;
-    assert_eq!(held_by(&made).await, [20, 20, 20]);
+    assert_eq!(held_by(&made).await, [20; 16]);
 }
 
 /// Two places in the code give two loads, though neither names what decides between them.

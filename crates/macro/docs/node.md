@@ -226,18 +226,20 @@ let table = node!(|user, name| {
   `node!(fetch(*user.get()), { key: 0 })` loads again once `user` holds another value, and as `page` changes a block's
   `emit { posts: fetch_posts(id, page) }` does, while the `emit { profile: fetch_profile(id) }` beside it leaves its node
   as it is, with what a `set` wrote there. A load that starts again replaces that, as does one from another place in the
-  code, or after a run that gave none.
+  code, or after a run that gave the node none.
 - A local that the block makes by a plain `let id = *user.get();` stands for what it is made from. Where a load names one
-  bound in another way (`let mut`, a pattern), a name the block changes (`query.page(page);`) or a macro of the block's
-  own, it loads again if anything the block uses changed: name the value itself in the expression, or give that part a
-  field of its own. A change by a call that is no statement of its own, `let first = queue.pop();`, isn't seen.
+  bound in another way (`let mut`, a pattern), a name the block changes (`query.page(page);`), a macro of the block's
+  own or one whose arguments are no expressions (`json!({ "id": id })`), it loads again if anything the block uses
+  changed: name the value itself in the expression, or give that part a field of its own. Not every change is seen, as in
+  `let first = queue.pop();`, so make a value that the block changes inside the block.
 - A node only passed on, `poll(user)`, counts as read, as does `n.update(…)`, which hands the value on; one only written,
   `saved.set(true)`, does not. What a `macro_rules!` names isn't seen: a load through it starts again only as what is
   named beside it changes.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
-- What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind
-  an `Arc`, which is compared by its pointer or its own `==`, and a static. Read it into a local before the `node!`,
+- What a load reads through something else isn't seen: a closure or `fn` pointer from outside the block called by its
+  name, a node behind an `Arc`, which is compared by its pointer or its own `==`, a static, and the value of a node that
+  only async code reads, `emit { a: async move { load(*n.get()).await } }`. Read it into a local before the `node!`,
   `let page = *app.page.get();`, and use that.
 
 # Names and errors

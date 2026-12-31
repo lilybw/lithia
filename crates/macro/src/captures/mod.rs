@@ -54,6 +54,8 @@ pub(crate) struct CaptureAnalyzer {
     /// The free names called as functions, which are no captures.
     pub(crate) called: Vec<Ident>,
     pub(crate) uses_self: bool,
+    /// Whether a macro's arguments were read as tokens alone, where a name after a `:` is passed over.
+    pub(crate) read_as_tokens: bool,
     /// How each captured name, `self` included, is used.
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
@@ -627,6 +629,7 @@ impl CaptureAnalyzer {
             }
             // Unparsable: every name that could be a variable is taken for one the macro may write.
             None => {
+                self.read_as_tokens = true;
                 self.opaque += 1;
                 self.token_walk(mac.tokens.clone());
                 self.opaque -= 1;

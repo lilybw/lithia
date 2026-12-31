@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use proc_macro2::{Ident, Literal, Span, TokenStream};
+use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
 use syn::visit::Visit;
 use syn::{Block, Expr, Item, Local, LocalInit, Pat, PatIdent, Stmt};
@@ -21,8 +21,8 @@ type NamedCaptures = Option<BTreeSet<usize>>;
 
 /// The names of a block that its loads may name: those it captures, and those it binds.
 pub(super) struct LoadNames<'a> {
-    /// What the block captures, in the order it is compared in; `self` comes after.
-    captured: &'a [Ident],
+    /// What the block captures, in the order it is compared in, `self` last.
+    captured: Vec<String>,
     /// The names that the block binds or changes: only what a plain `let name = value;` binds can be told.
     locals: HashMap<String, NamedCaptures>,
     /// Whether the block has a `macro_rules!`, a use of which hides what it names.
@@ -32,13 +32,14 @@ pub(super) struct LoadNames<'a> {
 }
 
 impl<'a> LoadNames<'a> {
-    pub(super) fn of(block: &'a Block, captured: &'a [Ident]) -> LoadNames<'a> {
+    pub(super) fn of(block: &'a Block, captured: &[Ident]) -> LoadNames<'a> {
         let mut exits: ExitScan = ExitScan::statement();
         exits.visit_block(block);
         let returned: Option<&Expr> = match block.stmts.last() {
             Some(Stmt::Expr(last, None)) if !exits.found => Some(last),
             _ => None,
         };
+        let captured: Vec<String> = captured.iter().map(Ident::to_string).chain(["self".to_string()]).collect();
         let mut names: LoadNames<'_> = LoadNames { captured, locals: HashMap::new(), has_own_macro: false, returned };
         names.visit_block(block);
         names
@@ -60,29 +61,36 @@ impl<'a> LoadNames<'a> {
 
     /// The captures that `written` names, itself or through the block's own names.
     fn named_by(&self, written: &Expr) -> NamedCaptures {
-        let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
-        free.expr(written);
-        let mut named: BTreeSet<usize> = free.uses_self.then_some(self.captured.len()).into_iter().collect();
-        for name in free.found.iter().chain(&free.called).chain(&own_name(&free)) {
-            named.extend(self.captured.iter().position(|captured: &Ident| captured == name));
-            if let Some(stands_for) = self.locals.get(&name.to_string()) {
-                named.extend(stands_for.as_ref()?);
+        let free: CaptureAnalyzer = analysed(written);
+        let mut named: BTreeSet<usize> = BTreeSet::new();
+        for name in names_in(&free).chain(free.called.iter().map(Ident::to_string)) {
+            let captured: Option<usize> = self.captured.iter().position(|captured: &String| *captured == name);
+            match self.locals.get(&name) {
+                Some(stands_for) => named.extend(stands_for.as_ref()?),
+                // Bound where the analysis can't see it, as by a macro that is a statement.
+                None if captured.is_none() && free.found.iter().any(|found: &Ident| *found == name) => return None,
+                None => {}
             }
+            named.extend(captured);
         }
-        Some(named)
+        (!free.read_as_tokens).then_some(named)
     }
 
     /// Notes that the block changes what `target` names.
     fn changes(&mut self, target: &Expr) {
-        let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
-        free.expr(target);
-        self.locals.extend(free.found.iter().chain(&own_name(&free)).map(|name: &Ident| (name.to_string(), None)));
+        self.locals.extend(names_in(&analysed(target)).map(|name: String| (name, None)));
     }
 }
 
-/// `self`, if it is among what `free` found.
-fn own_name(free: &CaptureAnalyzer) -> Option<Ident> {
-    free.uses_self.then(|| Ident::new("self", Span::call_site()))
+fn analysed(expr: &Expr) -> CaptureAnalyzer {
+    let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
+    free.expr(expr);
+    free
+}
+
+/// The names of values that the analysis found, `self` included.
+fn names_in(free: &CaptureAnalyzer) -> impl Iterator<Item = String> {
+    free.found.iter().map(Ident::to_string).chain(free.uses_self.then(|| "self".to_string()))
 }
 
 impl<'a> Visit<'a> for LoadNames<'a> {
@@ -99,9 +107,9 @@ impl<'a> Visit<'a> for LoadNames<'a> {
             return syn::visit::visit_local(self, local);
         };
         self.visit_expr(expr);
+        let named: NamedCaptures = self.named_by(expr);
         let before: NamedCaptures = self.locals.remove(&ident.to_string()).unwrap_or_else(|| Some(BTreeSet::new()));
-        let stands_for: NamedCaptures =
-            before.zip(self.named_by(expr)).map(|(a, b): (BTreeSet<usize>, BTreeSet<usize>)| &a | &b);
+        let stands_for: NamedCaptures = before.zip(named).map(|(a, b): (BTreeSet<usize>, BTreeSet<usize>)| &a | &b);
         self.locals.insert(ident.to_string(), stands_for);
     }
 
