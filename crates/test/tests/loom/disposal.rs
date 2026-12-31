@@ -404,6 +404,37 @@ fn a_host_node_is_disposed_as_its_output_is_written() {
     });
 }
 
+/// A host-node is disposed of as a write to its parent frames it and the reader of its output: what the write opened
+/// settles, and the output keeps its last value for its reader.
+#[test]
+fn a_host_node_is_disposed_as_a_write_frames_the_reader_of_its_output() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (x, step, host, reader) = scope.batch(|| {
+            // Two parents, or the write would go unframed.
+            let (x, step): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+            let host = node!(|x, step| (y { init: 1u32 }) {
+                emit { y: *x.get() + *step.get() };
+            });
+            let reader: DerivedHandle<u32> = node!(|host.y| *host.y.get());
+            (x, step, host, reader)
+        });
+        scope.flush();
+        let writer: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+            let there: ModelScope = ModelScope::new();
+            there.batch(|| x.set(5));
+            there
+        });
+        scope.batch(|| lithia::dispose(&host));
+        let there: ModelScope = writer.join().unwrap();
+        run_all(&scope);
+        there.flush();
+        assert_eq!(shown(&reader), (State::Ready, *host.y.get()));
+        assert!(model::quiet(&reader));
+        drop(step);
+    });
+}
+
 /// A host-node is disposed of as a reader of its output is made: the reader lives, its edge counted once, and hears a
 /// later write.
 #[test]

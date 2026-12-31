@@ -50,16 +50,30 @@ pub(crate) fn frame(
 ) {
     let mut stack: Vec<(NodeRef, Readers)> = Vec::new();
     for (child, sub_node) in readers {
-        if let Some(grandchildren) = frame_child(root, *sub_node, child, window) {
-            stack.push((child.clone(), grandchildren));
-        }
+        let framed: Option<Readers> = frame_child(root, *sub_node, child, &mut child.scheduling().lock(), window);
+        stack.extend(framed.map(|grandchildren: Readers| (child.clone(), grandchildren)));
     }
+    frame_below(stack, window, work);
+}
+
+/// Frames the children of each node of `stack`, whose entry in `window` framing or a seed opened, and what is below them.
+fn frame_below(mut stack: Vec<(NodeRef, Readers)>, window: &Arc<PropagationWindow>, work: &mut AfterUnlock) {
     // Below the first level each node is held once per edge, taken from its parent's subscriber list: on
     // the stack while its children are framed, then in `drop_after_unlock` until the step's drain, after every
     // lock is released (spec §11.4, step 4).
     while let Some((parent, readers)) = stack.pop() {
         for (child, sub_node) in readers {
-            match frame_child(parent.as_node(), sub_node, &child, window) {
+            let framed: Option<Readers> = {
+                let mut sched: SchedulingLockGuard<'_> = child.scheduling().lock();
+                // This edge would wait for the release of the parent's own entry, which its end settles for every edge:
+                // once it has ended, that may have gone by.
+                if parent.runs_no_more() {
+                    None
+                } else {
+                    frame_child(parent.as_node(), sub_node, &child, &mut sched, window)
+                }
+            };
+            match framed {
                 Some(grandchildren) => stack.push((child, grandchildren)),
                 None => work.drop_after_unlock.push(child),
             }
@@ -68,17 +82,16 @@ pub(crate) fn frame(
     }
 }
 
-/// Frames `child`'s edge to `parent`'s sub-node `sub_node` in `window` unless either is a ghost; the edges to the
-/// child's sub-nodes, to frame next, if this opened its entry and no run of its own still owes the propagation window.
+/// Frames the edge of `child`, locked as `sched`, to `parent`'s sub-node `sub_node` in `window` unless either is a ghost; the
+/// edges to the child's sub-nodes, to frame next, if this opened its entry and no run of its own still owes the propagation window.
 #[inline(always)]
 pub(super) fn frame_child(
     parent: &dyn AnyNode,
     sub_node: SubNode,
     child: &NodeRef,
+    sched: &mut SchedulingState,
     window: &Arc<PropagationWindow>,
 ) -> Option<Readers> {
-    let mut guard: SchedulingLockGuard<'_> = child.scheduling().lock();
-    let sched: &mut SchedulingState = &mut guard;
     match child.edge_index(parent.identity().id, sub_node) {
         None => None,
         // A ghost parent's release may have gone by already.
@@ -155,7 +168,7 @@ pub(super) fn rerun_in_child_window(
 /// Frames the children of a rerun's node in its child window, then decides the node there.
 pub(super) fn start_child_window_rerun(rerun: ChildWindowRerun, work: &mut AfterUnlock) {
     let ChildWindowRerun { node, window, to_frame }: ChildWindowRerun = rerun;
-    let held: bool = frame_held(node.as_node(), to_frame, &window, work);
+    let held: bool = frame_held(&node, to_frame, &window, work);
     let holds: [(NodeId, PropagationWindowId); 1] = [(node.identity().id, window.id)];
     evaluate_ready_entries(&node, if held { &holds } else { &[] }, work);
     work.drop_after_unlock(node);
@@ -704,7 +717,7 @@ pub(super) fn seed(
         }
         open_seeded_entry(node, &mut guard, window, writers, kind)
     };
-    frame_held(node.as_node(), created, window, work)
+    frame_held(node, created, window, work)
 }
 
 /// Opens the entry a seed of `node`, locked as `sched`, brings in `window`; the edges to its children if the entry is
@@ -753,7 +766,7 @@ fn hold(entry: &mut OpenEntry, framed: Option<Readers>) -> Option<Readers> {
 
 /// Frames the children a seed holds its entry for; true if it held it.
 fn frame_held(
-    node: &dyn AnyNode,
+    node: &NodeRef,
     created: Option<Readers>,
     window: &Arc<PropagationWindow>,
     work: &mut AfterUnlock,
@@ -761,8 +774,7 @@ fn frame_held(
     let Some(readers) = created else {
         return false;
     };
-    frame(node, &readers, window, work);
-    work.drop_after_unlock.extend(readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child));
+    frame_below(vec![(node.clone(), readers)], window, work);
     true
 }
 
@@ -1248,12 +1260,16 @@ mod tests {
             if ghost_child {
                 child.visible_state().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
             }
-            let framed: Option<Readers> = frame_child(parent.as_node(), SubNode::NODE, &child, &window);
+            let framed: Option<Readers> =
+                frame_child(parent.as_node(), SubNode::NODE, &child, &mut child.scheduling().lock(), &window);
             let opened: bool = child.scheduling().lock().body_run_state().entries.get(&window.id).is_some();
             assert_eq!(opened, !ghost_parent && !ghost_child, "parent a ghost: {ghost_parent}, child: {ghost_child}");
             assert_eq!(framed.is_some(), opened);
             // Not a parent of the other way round.
-            assert!(frame_child(child.as_node(), SubNode::NODE, &parent, &window).is_none());
+            assert!(
+                frame_child(child.as_node(), SubNode::NODE, &parent, &mut parent.scheduling().lock(), &window)
+                    .is_none()
+            );
             drop(framed);
         }
     }
@@ -1317,7 +1333,7 @@ mod tests {
         let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
-        drop(frame_child(parent.as_node(), SubNode::NODE, &child, &window));
+        drop(frame_child(parent.as_node(), SubNode::NODE, &child, &mut child.scheduling().lock(), &window));
         input.set(1);
         let newer: Stamp = parent.visible_state().version.load(Ordering::SeqCst);
         child.scheduling().lock().queued = false; // the write queued it
