@@ -532,8 +532,8 @@ async fn flush_waits_for_a_successor_in_its_first_poll_whose_node_a_parent_fails
     flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::Panics).await;
 }
 
-/// A node that nothing can change any more, but whose run awaits, runs once more on the input that waits for that run, as
-/// that had reached it before its scoped parent went: the emission that ends it is one of a run that has read it.
+/// A node that nothing can change any more, but whose run awaits, runs once more on the input that waits for that run: an
+/// emission is its last once no other run of it is due.
 #[lithia::test]
 async fn a_node_whose_run_awaits_as_its_scoped_parent_goes_ends_on_the_input_that_waits() {
     let gate: Gate = Gate::shut();

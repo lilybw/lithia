@@ -232,10 +232,10 @@ impl VisibleState {
         self.phase() & phase::HOLDS_LOAD != 0
     }
 
-    /// Whether the node awaits a load besides `landing`, and besides those of runs after `run`, if given.
-    pub(crate) fn awaits_a_load(&self, landing: Option<&Arc<Load>>, run: Option<RunId>) -> bool {
+    /// Whether the node awaits a load besides `landing`.
+    pub(crate) fn awaits_a_load(&self, landing: Option<&Arc<Load>>) -> bool {
         self.holds_a_load()
-            && self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.any_besides(landing, run))
+            && self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.any_besides(landing))
     }
 
     /// Adds the loads under way to `loads`.

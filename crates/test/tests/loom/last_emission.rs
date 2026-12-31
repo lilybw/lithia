@@ -153,6 +153,100 @@ fn a_write_beside_a_load_that_is_the_last_emission_shows_no_older_value() {
     });
 }
 
+/// A node that a write reaches, and a reader that comes and goes, as the load that brings its last emission lands: its reader
+/// saw the value it ends with.
+#[test]
+fn a_reader_that_comes_and_goes_beside_a_last_load_leaves_no_value_unseen() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let (seen, ended_on): (Notes, Notes) = Default::default();
+        let (input, price, looks, slow) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(1);
+            let price: SourceHandle<u32> = node!(0).scoped();
+            let looks: SourceHandle<bool> = node!(false);
+            let slow: DerivedHandle<u32> = node!(|input, price| {
+                let (value, opens): (u32, Gate) = (*input.get() + *price.get(), gate.clone());
+                emit {
+                    node: async move {
+                        opens.passed().await;
+                        value
+                    },
+                };
+            });
+            node!(|slow| seen.lock().unwrap().push(*slow.get()));
+            // Holds the node through what it captured alone.
+            node!(|looks| {
+                if *looks.get() {
+                    ended_on.lock().unwrap().push(*slow.get());
+                }
+            });
+            (input, price, looks, slow)
+        });
+        scope.flush();
+        let state: StateReader = slow.node.state();
+        drop((price, slow));
+        let lands: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            gate.open();
+            let _: bool = model::run_one();
+        });
+        drop(state.clone());
+        scope.batch(|| input.set(7));
+        scope.flush();
+        lands.join().unwrap();
+        scope.flush();
+        scope.batch(|| looks.set(true));
+        scope.flush();
+        assert_eq!(all(&seen).last(), all(&ended_on).last());
+        drop((input, looks, state));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// A write reaches a marked node as the load that brings its last emission lands: the effect its body made on a node that is
+/// held lives on, of whichever run.
+#[test]
+fn what_a_body_made_outlives_a_write_beside_its_last_load() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let ticks: Notes = Notes::default();
+        let (input, price, tick, slow) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(1);
+            let price: SourceHandle<u32> = node!(0).scoped();
+            let tick: SourceHandle<u32> = node!(0);
+            let slow: DerivedHandle<u32> = node!(|input, price| {
+                let (value, opens): (u32, Gate) = (*input.get() + *price.get(), gate.clone());
+                let sees: Notes = ticks.clone();
+                node!(|tick| sees.lock().unwrap().push(*tick.get()));
+                emit {
+                    node: async move {
+                        opens.passed().await;
+                        value
+                    },
+                };
+            });
+            (input, price, tick, slow)
+        });
+        scope.flush();
+        drop((price, slow));
+        let lands: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            gate.open();
+            let _: bool = model::run_one();
+        });
+        scope.batch(|| input.set(7));
+        scope.flush();
+        lands.join().unwrap();
+        scope.flush();
+        scope.batch(|| tick.set(5));
+        scope.flush();
+        assert_eq!(all(&ticks).last(), Some(&5));
+        assert_eq!(scope.live(), 3, "the input, the tick and the effect on it");
+        drop((input, tick));
+    });
+}
+
 /// The time for a last emission is over as the node emits: its reader sees the value or its default, and both are culled.
 #[test]
 fn the_end_of_its_time_beside_the_last_emission_ends_the_node_once() {
@@ -302,5 +396,46 @@ fn a_scoped_node_at_work_goes_with_its_last_handle() {
         drop(n);
         scope.flush();
         assert_eq!(scope.live(), 0);
+    });
+}
+
+/// A handle is taken on a node as its last emission is delivered: the node goes on for it, or it holds a constant, which
+/// keeps no reader below the scoped node that went.
+#[test]
+fn a_handle_taken_beside_a_last_emission_holds_a_node_that_runs_or_keeps_no_reader() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let sums: Notes = Notes::default();
+        let (price, follows, held, slow) = scope.batch(|| {
+            let (price, follows, held): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+                (node!(0).scoped(), node!(1), node!(2));
+            let slow: DerivedHandle<u32> = node!(async |price, follows| {
+                let value: u32 = *price.get() + *follows.get();
+                gate.passed().await;
+                value
+            });
+            let sees: Notes = sums.clone();
+            node!(|slow, held| sees.lock().unwrap().push(*slow.get() + *held.get()));
+            (price, follows, held, slow)
+        });
+        scope.flush();
+        let state: StateReader = slow.node.state();
+        drop((price, slow));
+        let lands: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            gate.open();
+            let _: bool = model::run_one();
+        });
+        let kept: StateReader = state.clone();
+        scope.flush();
+        lands.join().unwrap();
+        scope.flush();
+        scope.batch(|| follows.set(6));
+        scope.flush();
+        let runs_on: bool = all(&sums).last() == Some(&8);
+        scope.batch(|| held.set(3));
+        scope.flush();
+        assert_eq!(all(&sums).last(), Some(if runs_on { &9 } else { &3 }));
+        drop((kept, state, follows, held));
     });
 }

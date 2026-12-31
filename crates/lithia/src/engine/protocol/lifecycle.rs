@@ -104,7 +104,7 @@ pub(crate) fn start_run(
             };
             if served.is_empty() {
                 // Every entry it was queued for has left.
-            } else if node.visible_state().is_ghost() {
+            } else if node.runs_no_more() {
                 close_served(node, sched, served, work);
             } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {
                 // Let go of, and kept alive only by a task that runs it or ends its run, or by a reader not kept yet:

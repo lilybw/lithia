@@ -85,39 +85,6 @@ async fn the_ten_seconds_begin_as_the_node_can_change_no_more() {
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
-/// What has reached a node only since it is to be culled may supersede its run, but never puts off its end: it ends with
-/// the next emission, however fast its other parent changes.
-#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
-async fn a_parent_that_changes_faster_than_a_node_runs_does_not_put_off_its_end() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let started: Arc<AtomicUsize> = Arc::default();
-    let starts: Arc<AtomicUsize> = started.clone();
-    let price: SourceHandle<u32> = node!(1).scoped();
-    let rates: SourceHandle<u32> = node!(0);
-    let total: DerivedHandle<u32> = node!(async |price, rates| {
-        let total: u32 = *price.get() * *rates.get();
-        starts.fetch_add(1, Ordering::SeqCst);
-        sleep(Duration::from_millis(100)).await;
-        total
-    });
-    drop(total);
-    for rate in 1..=1000u32 {
-        rates.set(rate);
-        sleep(Duration::from_millis(1)).await;
-    }
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
-    let before: usize = started.load(Ordering::SeqCst);
-    let dropped: Instant = Instant::now();
-    drop(price);
-    while lithia::testing::live_nodes().await != base + 1 {
-        rates.update(|rate: &u32| rate + 1);
-        sleep(Duration::from_millis(1)).await;
-    }
-    let runs: usize = started.load(Ordering::SeqCst) - before;
-    assert!(runs <= 2, "{runs} runs started since");
-    assert!(dropped.elapsed() < Duration::from_millis(300), "it took {:?}", dropped.elapsed());
-}
-
 /// The ten seconds are the node's: a run that supersedes the one before, which nothing protects once it has emitted to
 /// `shown`, gets none of its own.
 #[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]

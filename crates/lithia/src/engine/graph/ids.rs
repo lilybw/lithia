@@ -99,11 +99,6 @@ impl RunId {
     pub(crate) const NONE: RunId = RunId(0);
     /// The id of a node's first run.
     pub(crate) const FIRST: RunId = RunId(1);
-
-    /// The id of the run after this one.
-    pub(crate) fn next(self) -> RunId {
-        RunId(self.0 + 1)
-    }
 }
 
 impl WriterId {

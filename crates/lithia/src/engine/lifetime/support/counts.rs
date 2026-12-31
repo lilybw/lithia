@@ -18,7 +18,7 @@ use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, ENDS_WITH_NEXT
 use crate::engine::sync::AtomicU64;
 
 /// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
-pub(super) fn count(cell: &AtomicU64) -> i64 {
+pub(in crate::engine::lifetime) fn count(cell: &AtomicU64) -> i64 {
     cell.load(Ordering::SeqCst) as i64
 }
 
@@ -32,7 +32,7 @@ pub(in crate::engine::lifetime) fn flags_of(lifetime: &Lifetime) -> u32 {
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the
 /// fence makes one of two threads that each change a count and then derive see both changes.
-pub(in crate::engine::lifetime) fn derive_support_flags(node: &dyn AnyNode) -> (bool, bool) {
+pub(super) fn derive_support_flags(node: &dyn AnyNode) -> (bool, bool) {
     crate::engine::sync::fence(Ordering::SeqCst);
     if node.visible_state().is_ghost() {
         return (support_edges_of(node) > 0, false);
@@ -41,7 +41,9 @@ pub(in crate::engine::lifetime) fn derive_support_flags(node: &dyn AnyNode) -> (
     let scoped: bool = node.lifetime().scoped.load(Ordering::SeqCst);
     let blocked: bool = count(&node.lifetime().blocking_parents) > 0;
     let live: bool = anchored || (!scoped && !blocked && support_edges_of(node) > 0);
-    (live, !anchored && (scoped || blocked))
+    // Nothing reached one whose last emission went out: a handle taken since holds a constant, and none of its children.
+    let is_over: bool = node.is_constant() && ending::last_emission_is_out(node.lifetime());
+    (live, (!anchored || is_over) && (scoped || blocked))
 }
 
 /// The support edges into the node that count. A disposed node's body gives its outputs no value any more, so of
@@ -129,13 +131,13 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
 #[derive(Default)]
-pub(in crate::engine::lifetime) struct SelfReferenceChange {
+struct SelfReferenceChange {
     held: bool,
     released: Option<NodeRef>,
 }
 
 impl SelfReferenceChange {
-    pub(in crate::engine::lifetime) fn finish(self, node: &dyn AnyNode) {
+    fn finish(self, node: &dyn AnyNode) {
         if self.held {
             crate::engine::diag::support_held(node.identity().site);
         }
@@ -147,7 +149,7 @@ impl SelfReferenceChange {
 }
 
 /// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
-pub(in crate::engine::lifetime) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
+fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
     if !node.lifetime().is_supportable() {
         return;
     }
@@ -166,7 +168,7 @@ pub(in crate::engine::lifetime) fn match_self_reference(node: &NodeRef, change: 
 
 /// Sets the node's flags to what its counts said, counting the change on every node its edges reach, unless it is to fall and
 /// something reaches it by now; false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
-pub(in crate::engine::lifetime) fn apply(
+pub(super) fn apply(
     node: &NodeRef,
     sched: &mut SchedulingLockGuard<'_>,
     (live, blocks): (bool, bool),
@@ -257,10 +259,7 @@ pub(crate) fn is_reached(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
 /// Takes the run the node owes, if something reaches it again, as a change at the stamp returned, which a run started
 /// from now on has seen; under its scheduling lock (spec §7.2, Creator order).
 fn take_owed_run(node: &dyn AnyNode, sched: &mut SchedulingState) -> Option<Stamp> {
-    if !sched.run_state().is_some_and(|runs: &RunSchedule| runs.owes_a_run)
-        || ending::last_emission_is_out(node.lifetime())
-        || !is_reached(node, sched)
-    {
+    if !sched.run_state().is_some_and(|runs: &RunSchedule| runs.owes_a_run) || !is_reached(node, sched) {
         return None;
     }
     sched.body_run_state().owes_a_run = false;

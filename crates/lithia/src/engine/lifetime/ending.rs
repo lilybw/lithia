@@ -22,9 +22,7 @@ use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::constant;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::counts::{
-    SelfReferenceChange, add, apply, derive_support_flags, flags_of, match_self_reference, settle_later,
-};
+use crate::engine::lifetime::support::counts::{add, count, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED};
 use crate::engine::protocol;
 use crate::engine::run::control::RunControl;
@@ -39,10 +37,21 @@ pub(crate) fn is_marked(lifetime: &Lifetime) -> bool {
     flags_of(lifetime) & ENDS_WITH_NEXT_EMISSION != 0
 }
 
-/// Whether the node's last emission is on its way to its children, or its time is over: it takes no owed run.
+/// Whether the node's last emission is on its way to its children, or its time is over. It is final: whatever reaches the
+/// node from here on finds a constant.
 #[inline]
-pub(crate) fn last_emission_is_out(lifetime: &Lifetime) -> bool {
+pub(super) fn last_emission_is_out(lifetime: &Lifetime) -> bool {
     flags_of(lifetime) & LAST_EMISSION_OUT != 0
+}
+
+/// Marks the last emission of a node, whose scheduling lock is held, as out, or its time as over, if it was marked to end with
+/// it; whether this did so. The caller, and no other, ends the node once what it emitted is delivered.
+fn mark_last_emission_out(lifetime: &Lifetime) -> bool {
+    let is_the_last: bool = flags_of(lifetime) & MARKS == ENDS_WITH_NEXT_EMISSION;
+    if is_the_last {
+        lifetime.support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst);
+    }
+    is_the_last
 }
 
 /// Whether support keeps `node`, locked as `sched`, though nothing reaches it: it has yet to emit, or to end having done so.
@@ -53,45 +62,23 @@ pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &Scheduli
     flags & SUPPORTED != 0
         && (lifetime.is_supportable() || lifetime.is_held())
         && !lifetime.scoped.load(Ordering::SeqCst)
-        && !node.runs_no_more()
+        && !node.visible_state().is_ghost()
+        && !node.is_constant()
         && (flags & LAST_EMISSION_OUT != 0 || sched.is_at_work(node))
 }
 
-/// Marks `node`, locked as `sched`, to end with its next emission, or lifts the marks, as `ends` says; whether that changed
+/// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether that changed
 /// anything, so that its work is to look at its time.
 pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bool) -> bool {
     let flags: &AtomicU32 = &node.lifetime().support_flags;
     let was_marked: bool = is_marked(node.lifetime());
     if ends && !was_marked {
-        sched.last_emission_due = Some(Box::new(LastEmissionDue::of(node, sched)));
         flags.fetch_or(ENDS_WITH_NEXT_EMISSION, Ordering::SeqCst);
     } else if !ends && was_marked {
-        sched.last_emission_due = None;
-        flags.fetch_and(!MARKS, Ordering::SeqCst);
+        sched.last_emission_due_by.take();
+        flags.fetch_and(!ENDS_WITH_NEXT_EMISSION, Ordering::SeqCst);
     }
     ends != was_marked
-}
-
-/// What a node marked to end with its next emission is yet to do.
-pub(crate) struct LastEmissionDue {
-    /// The first of its runs to have read all that had reached it when it was marked: an emission of that run, or of a
-    /// later one, is the last whatever has reached the node since.
-    from_run: RunId,
-    /// When its time is over, once a task of its work has begun it; all of them keep to it.
-    #[cfg(not(lithia_loom))]
-    ends_at: Option<Instant>,
-}
-
-impl LastEmissionDue {
-    /// That of `node`, locked as `sched`, as it is marked.
-    fn of(node: &dyn AnyNode, sched: &SchedulingState) -> LastEmissionDue {
-        let newest: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        LastEmissionDue {
-            from_run: if sched.next_run_is_due(node) { newest.next() } else { newest },
-            #[cfg(not(lithia_loom))]
-            ends_at: None,
-        }
-    }
 }
 
 /// How long a node that is to be culled may go on without an emission.
@@ -102,24 +89,15 @@ const TIME_FOR_LAST_EMISSION: Duration = Duration::from_secs(10);
 #[cfg(not(lithia_loom))]
 pub(crate) fn time_ends_at(node: &NodeRef) -> Option<Instant> {
     let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-    sched
-        .last_emission_due
-        .as_deref_mut()
-        .map(|due: &mut LastEmissionDue| *due.ends_at.get_or_insert_with(|| Instant::now() + TIME_FOR_LAST_EMISSION))
+    is_marked(node.lifetime())
+        .then(|| **sched.last_emission_due_by.get_or_insert_with(|| Box::new(Instant::now() + TIME_FOR_LAST_EMISSION)))
 }
 
 /// Ends the time of `node`, if it is still marked and no last emission is out, which is returned: the caller
-/// ends it once this poll of its work is over. A rise that lifts the mark before that finds that it owes a run.
+/// ends it once this poll of its work is over.
 pub(crate) fn time_is_over(node: &NodeRef) -> bool {
-    let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-    let is_over: bool = flags_of(node.lifetime()) & MARKS == ENDS_WITH_NEXT_EMISSION;
-    if is_over {
-        node.lifetime().support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst);
-        if let Some(runs) = sched.run_state_mut() {
-            runs.owes_a_run = true;
-        }
-    }
-    is_over
+    let _sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+    mark_last_emission_out(node.lifetime())
 }
 
 /// What of a node's work is under way: each task keeps the time of a marked node, so it is told of the mark.
@@ -157,17 +135,13 @@ pub(crate) fn note_emission(
     run: Option<RunId>,
     landing: Option<&Arc<Load>>,
 ) -> bool {
-    let Some(due) = sched.last_emission_due.as_deref() else {
-        return false;
-    };
-    // It awaits no other load of that run or an earlier one, and the run had read what had reached the node by the mark, or
-    // no later one is due.
-    let had_read_it: bool = run.is_some_and(|run: RunId| run >= due.from_run);
-    let a_later_one_is_due =
-        || sched.next_run_is_due(node) || sched.run_slot().is_some_and(|in_flight: &RunSlot| Some(in_flight.id) != run);
-    !sched.awaits_a_load(node, landing, run)
-        && (had_read_it || !a_later_one_is_due())
-        && node.lifetime().support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst) & LAST_EMISSION_OUT == 0
+    // Neither a load nor a run of the node is under way, or due, beside the one that emitted.
+    let is_beside_another: bool = sched.run_slot().is_some_and(|in_flight: &RunSlot| Some(in_flight.id) != run);
+    is_marked(node.lifetime())
+        && !is_beside_another
+        && !sched.next_run_is_due(node)
+        && !sched.awaits_a_load(node, landing)
+        && mark_last_emission_out(node.lifetime())
 }
 
 /// Has an async source, made outside any body, count as an edge into itself until its block ends (spec §10.1).
@@ -192,10 +166,7 @@ pub(super) fn settle_at_rest(node: &NodeRef) {
             return;
         }
         // One whose last emission is out ends as that is delivered.
-        let ends: bool = flags_of(lifetime) & MARKS == ENDS_WITH_NEXT_EMISSION;
-        if ends {
-            lifetime.support_flags.fetch_or(LAST_EMISSION_OUT, Ordering::SeqCst);
-        }
+        let ends: bool = mark_last_emission_out(lifetime);
         (lifetime.support_flags.fetch_and(!CHANGES_ITSELF, Ordering::SeqCst) & CHANGES_ITSELF != 0, ends)
     };
     if block_ended {
@@ -207,40 +178,24 @@ pub(super) fn settle_at_rest(node: &NodeRef) {
     }
 }
 
-/// Ends `node`, whose last emission is delivered, unless something reaches it again: support lets go of it, and it is a
-/// constant from here on. Called by who marked that emission as out, with no lock held.
+/// Ends `node`, whose last emission is delivered: it is a constant from here on, held or not. Called by who marked that emission
+/// as out, with no lock held.
 pub(crate) fn end_after_last_emission(node: &NodeRef) {
     let _op: Operation = op::enter();
-    let mut change: SelfReferenceChange = SelfReferenceChange::default();
-    let mut reached: Vec<NodeRef> = Vec::new();
     let kept: Option<Box<LostParents>> = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        // A rise lifted both marks meanwhile, and the node lives on, or it was disposed of.
-        if !last_emission_is_out(node.lifetime()) {
+        // Disposed of meanwhile.
+        if node.visible_state().is_ghost() {
             return;
         }
-        let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
-        if !live {
-            apply(node, &mut sched, (false, blocks), &mut reached);
-        }
-        if flags_of(node.lifetime()) & SUPPORTED != 0 {
-            // Whoever counted an edge into it since lifts the marks.
-            return;
-        }
-        if blocks {
+        if count(&node.lifetime().blocking_parents) > 0 {
             // For good, though it lets go of the parents that block it.
             add(&node.lifetime().blocking_parents, 1);
         }
-        set_mark(node.as_node(), &mut sched, false);
-        if let Some(runs) = sched.run_state_mut() {
-            runs.owes_a_run = false;
-        }
-        match_self_reference(node, &mut change);
         constant::make_constant(node.as_node(), &mut sched)
     };
-    change.finish(node.as_node());
+    settle_later(node.clone());
     protocol::lifecycle::retire(node);
     node.visible_state().drop_every_load().wake();
-    reached.into_iter().for_each(settle_later);
     constant::let_go_of_what_a_run_needs(node, kept);
 }

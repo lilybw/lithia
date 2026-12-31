@@ -192,15 +192,12 @@ impl AwaitedLoads {
         self.under_way.iter().map(|held: &AwaitedLoad| &held.load)
     }
 
-    /// Whether a load is awaited besides `landing`, and besides those of runs after `run`, if given.
-    pub(crate) fn any_besides(&self, landing: Option<&Arc<Load>>, run: Option<RunId>) -> bool {
-        let of_a_later_run = |owner: LoadOwner| match (owner, run) {
-            (LoadOwner::Run(later), Some(run)) => later > run,
-            _ => false,
-        };
-        self.under_way.iter().chain(&self.waiting).any(|held: &AwaitedLoad| {
-            !landing.is_some_and(|landing: &Arc<Load>| Arc::ptr_eq(&held.load, landing)) && !of_a_later_run(held.owner)
-        })
+    /// Whether a load is awaited besides `landing`.
+    pub(crate) fn any_besides(&self, landing: Option<&Arc<Load>>) -> bool {
+        self.under_way
+            .iter()
+            .chain(&self.waiting)
+            .any(|held: &AwaitedLoad| !landing.is_some_and(|landing: &Arc<Load>| Arc::ptr_eq(&held.load, landing)))
     }
 
     /// Where `load` stands among those under way.

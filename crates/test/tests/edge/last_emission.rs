@@ -150,27 +150,28 @@ async fn an_ended_node_that_a_reader_holds_keeps_its_last_value() {
     assert_eq!(*state.get(), State::Ready);
 }
 
-/// The value of a run that a newer change has overtaken is no last emission: the run on that change gives it.
+/// The value of a run that a newer change has overtaken is no last emission: the run on that change gives it, though the
+/// change came once the node was to be culled.
 #[lithia::test]
 async fn a_node_with_a_run_due_ends_with_that_run() {
     let base: usize = lithia::testing::live_nodes().await;
     let gate: Arc<Semaphore> = Arc::new(Semaphore::new(0));
     let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let n: SourceHandle<u32> = node!(1);
+    let (n, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(2).scoped());
     let (opens, sees): (Arc<Semaphore>, Arc<Mutex<Vec<u32>>>) = (gate.clone(), seen.clone());
-    let doubled: DerivedHandle<u32> = node!(async |n| {
-        let value: u32 = *n.get();
+    let doubled: DerivedHandle<u32> = node!(async |n, price| {
+        let value: u32 = *n.get() * *price.get();
         opens.acquire().await.unwrap().forget();
-        value * 2
+        value
     });
     node!(|doubled| sees.lock().unwrap().push(*doubled.get()));
     lithia::flush().await;
+    drop((price, doubled));
     n.set(2);
-    drop((n, doubled));
     lithia::flush().await;
     gate.add_permits(2);
     until(|| seen.lock().unwrap().last() == Some(&4)).await;
-    until_live(base).await;
+    until_live(base + 1).await;
     assert_eq!(seen.lock().unwrap().last(), Some(&4));
 }
 

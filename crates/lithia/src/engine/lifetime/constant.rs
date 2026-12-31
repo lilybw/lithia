@@ -11,7 +11,7 @@ use crate::engine::graph::parts::{Edge, InputEdges, KeyAndCapturedInputs};
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::{drops, support};
+use crate::engine::lifetime::{drops, ending, support};
 
 impl dyn AnyNode {
     /// Whether the node can change no more, its outputs aside (spec §10.5).
@@ -20,10 +20,11 @@ impl dyn AnyNode {
         self.lifetime().constant.load(Ordering::SeqCst)
     }
 
-    /// Whether its body never runs again: it was disposed of, or is a constant.
+    /// Whether its body never runs again: it was disposed of, or is a constant, or will be once its last emission, which is
+    /// out, is delivered.
     #[inline]
     pub(crate) fn runs_no_more(&self) -> bool {
-        self.visible_state().is_ghost() || self.is_constant()
+        self.visible_state().is_ghost() || self.is_constant() || ending::last_emission_is_out(self.lifetime())
     }
 }
 

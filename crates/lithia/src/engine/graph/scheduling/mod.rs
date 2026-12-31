@@ -26,7 +26,6 @@ use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::ending::LastEmissionDue;
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::sync::{Mutex, MutexGuard};
 
@@ -101,8 +100,9 @@ pub(crate) struct SchedulingState {
     pub(crate) waves: Option<Box<UnframedWaves>>,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
-    /// What a node that is to be culled is yet to do: set while it is marked (spec §10.1).
-    pub(crate) last_emission_due: Option<Box<LastEmissionDue>>,
+    /// When the time of a node marked to end with its next emission is over, once a task of its work has begun it; all of
+    /// them keep to it (spec §10.1).
+    pub(crate) last_emission_due_by: Option<Box<tokio::time::Instant>>,
     /// Its run state, for a node with a body, made with the node.
     pub(crate) run_state: Option<Box<RunSchedule>>,
 }
@@ -211,7 +211,7 @@ impl SchedulingState {
             unframed_writes_allowed: true,
             waves: None,
             registered: false,
-            last_emission_due: None,
+            last_emission_due_by: None,
             run_state: has_body.then(|| Box::new(RunSchedule::new())),
         }
     }
@@ -397,7 +397,7 @@ impl SchedulingState {
             || self.next_run_is_due(node)
             || last_item::awaits_a_loss(self)
             || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
-            || self.awaits_a_load(node, None, None)
+            || self.awaits_a_load(node, None)
     }
 
     /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
@@ -414,9 +414,9 @@ impl SchedulingState {
             || last_item::owes_a_last_item(node, self)
     }
 
-    /// Whether `node`, whose state this is, awaits a load besides `landing`, and besides those of runs after `run`, if given.
-    pub(crate) fn awaits_a_load(&self, node: &dyn AnyNode, landing: Option<&Arc<Load>>, run: Option<RunId>) -> bool {
-        node.every_visible_state().any(|visible: &VisibleState| visible.awaits_a_load(landing, run))
+    /// Whether `node`, whose state this is, awaits a load besides `landing`.
+    pub(crate) fn awaits_a_load(&self, node: &dyn AnyNode, landing: Option<&Arc<Load>>) -> bool {
+        node.every_visible_state().any(|visible: &VisibleState| visible.awaits_a_load(landing))
             || node.lifetime().loads_landing.load(Ordering::SeqCst) > u32::from(landing.is_some())
     }
 
