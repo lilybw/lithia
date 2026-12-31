@@ -94,7 +94,7 @@ pub(super) fn frame_child(
 ) -> Option<Readers> {
     match child.edge_index(parent.identity().id, sub_node) {
         None => None,
-        // A ghost parent's release may have gone by already.
+        // The disposal of an output is no change to run on, whatever its host-node releases later (spec §10.4).
         Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,
         Some(index) => {
             let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
