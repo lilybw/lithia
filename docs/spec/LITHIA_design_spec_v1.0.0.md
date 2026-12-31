@@ -904,14 +904,7 @@ An output has a `resilience` of its own, `COMPLETE` unless it says otherwise. Th
 - An output may have a visibility, a type and options, in that order: `pub high: u32 { init: 9, no_equals }`. Without a type, it is inferred from its emits, its `init` or its `equals`; where none says it, the output is refused (4.6).
 - The node's own type follows its parameters, `|x| -> T (o₁, …) { … }`. Without a value of its own it is a `DerivedHandle<()>` or a `SourceHandle<()>`.
 
-An output takes these options, each its own and none taken over from its host-node:
-
-| Option | For an output |
-| --- | --- |
-| `init` | its value until it is first written, or its type's default (4.4) |
-| `equals`, `no_equals` | as for any node (6.4); its first emit is compared with that first value |
-| `disposed` | what is seen once the output itself is disposed of (10.5) |
-| `resilience` | whether its host-node's failure reaches it (above) |
+An output takes `init`, `equals` or `no_equals`, `disposed` and `resilience` (3.2), each its own and none taken over from its host-node; its first emit is compared with its first value (4.4, 6.4).
 
 **Fields.**
 
