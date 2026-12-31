@@ -140,6 +140,7 @@ where
     // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
     let pending: bool = code.begins_pending();
+    let loads: Vec<(Option<u32>, LastGiven)> = if key.is_some() { code.loads_given() } else { Vec::new() };
     let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, pending);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
@@ -187,7 +188,7 @@ where
     }
     .behind_a_handle();
     if !<Inputs as OptionalPart<InputEdges>>::is_present() {
-        note_first_given(&node, pending, starts_with_init);
+        note_first_given(&node, loads, pending || starts_with_init);
     }
     let erased: NodeRef = node.clone();
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
@@ -218,11 +219,10 @@ where
 
 /// Notes what the maker of a keyed source node gives it as it is made, which its next run's values are compared with
 /// (spec §10.1, Keyed nodes).
-fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, starts_with_init: bool) {
+fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, loads: Vec<(Option<u32>, LastGiven)>, shows_no_own: bool) {
     let Some(keyed) = node.keyed() else { return };
     let own: LastGiven = match node.value().load() {
-        _ if pending => LastGiven::Load,
-        Some(value) if !starts_with_init => LastGiven::Value(Arc::new(value)),
+        Some(value) if !shows_no_own => LastGiven::Value(Arc::new(value)),
         _ => LastGiven::Nothing,
     };
     let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
@@ -230,6 +230,9 @@ fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, starts_
     for (index, cell) in (0..).zip(node.as_node().outputs()) {
         let index: u32 = index;
         last_given.note(Some(index), cell.first_given());
+    }
+    for (output, load) in loads {
+        last_given.note(output, load);
     }
 }
 

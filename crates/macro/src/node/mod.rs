@@ -32,6 +32,7 @@ mod emitting;
 mod fields;
 mod hosted;
 mod keyed;
+mod loads;
 mod options;
 mod reads;
 mod returned;

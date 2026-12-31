@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
+use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
@@ -107,6 +108,11 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
             Some(BlockCode::HandsOver(loads)) => loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none()),
             None => false,
         }
+    }
+
+    fn loads_given(&self) -> Vec<(Option<u32>, LastGiven)> {
+        let Some(BlockCode::HandsOver(loads)) = &self.code else { return Vec::new() };
+        loads.iter().map(UnstartedLoad::given).collect()
     }
 }
 

@@ -18,6 +18,7 @@ use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{self, Stamp, WriterId};
+use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -91,6 +92,11 @@ impl UnstartedLoad {
     /// That of `value` for the own value of a node being made at `site`.
     pub(crate) fn of_a_new_node(site: &'static Site, value: ValueOnceThere) -> UnstartedLoad {
         UnstartedLoad { value, load: Load::new(None), written_in: RunOfBody::that_makes_a_node(site) }
+    }
+
+    /// What it gives, and which output, as a keyed node notes it (spec §4.7).
+    pub(crate) fn given(&self) -> (Option<u32>, LastGiven) {
+        (self.load.output, LastGiven::Load(self.written_in.expression))
     }
 }
 

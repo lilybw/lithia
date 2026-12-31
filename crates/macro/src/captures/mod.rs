@@ -51,7 +51,11 @@ pub(crate) struct CaptureAnalyzer {
     scopes: Vec<Bindings>,
     seen: HashSet<String>,
     pub(crate) found: Vec<Ident>,
+    /// The free names called as functions, which are no captures.
+    pub(crate) called: Vec<Ident>,
     pub(crate) uses_self: bool,
+    /// Whether a macro's arguments were read as tokens alone, where a name after a `:` is passed over.
+    pub(crate) read_as_tokens: bool,
     /// How each captured name, `self` included, is used.
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
@@ -250,8 +254,11 @@ impl CaptureAnalyzer {
             }
             Expr::Call(call) => {
                 // A function called by its path is no capture.
-                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
-                    self.expr(&call.func);
+                match ungroup_all(&call.func) {
+                    Expr::Path(function) => self.called.extend(
+                        single_name(function).filter(|name: &&Ident| !self.is_bound(&name.to_string())).cloned(),
+                    ),
+                    _ => self.expr(&call.func),
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -622,6 +629,7 @@ impl CaptureAnalyzer {
             }
             // Unparsable: every name that could be a variable is taken for one the macro may write.
             None => {
+                self.read_as_tokens = true;
                 self.opaque += 1;
                 self.token_walk(mac.tokens.clone());
                 self.opaque -= 1;

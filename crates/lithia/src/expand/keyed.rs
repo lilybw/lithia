@@ -238,8 +238,8 @@ impl<K: NodeValue> Reclaimed<K> {
 pub enum KeyedLookupOutcome<K: NodeValue> {
     /// A node with equal inputs: used as it is.
     ReclaimUnchanged(Reclaimed<K>),
-    /// A node whose inputs changed: it takes the new ones and reruns.
-    ReclaimChanged(Reclaimed<K>),
+    /// A node and which of its inputs changed: it takes the new ones and reruns.
+    ReclaimChanged(Reclaimed<K>, Vec<u32>),
     /// Nothing to reclaim: a new node is created with the key.
     CreateFresh,
 }
@@ -247,8 +247,8 @@ pub enum KeyedLookupOutcome<K: NodeValue> {
 /// What `Options::keyed` carries to node creation.
 pub(crate) struct GivenKey {
     pub(crate) reclaimed: Option<NodeRef>,
-    /// Whether the creation captures what the one that made the node reclaimed did.
-    pub(crate) unchanged: bool,
+    /// Which inputs differ from those of the creation that made the node reclaimed.
+    pub(crate) changed: Vec<u32>,
     /// Whether a block that ran in the creation gave the node nothing itself, which starts with its `init`.
     pub(crate) starts_with_init: bool,
     value: Arc<dyn DynKey>,
@@ -261,12 +261,12 @@ impl GivenKey {
         key: KeyArg<T>,
         inputs: CapturedComparisonInputs,
     ) -> GivenKey {
-        let (reclaimed, unchanged): (Option<NodeRef>, bool) = match reclaim_or_create {
-            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)) => (Some(node), true),
-            KeyedLookupOutcome::ReclaimChanged(Reclaimed(node)) => (Some(node), false),
-            KeyedLookupOutcome::CreateFresh => (None, false),
+        let (reclaimed, changed): (Option<NodeRef>, Vec<u32>) = match reclaim_or_create {
+            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)) => (Some(node), Vec::new()),
+            KeyedLookupOutcome::ReclaimChanged(Reclaimed(node), changed) => (Some(node), changed),
+            KeyedLookupOutcome::CreateFresh => (None, Vec::new()),
         };
-        GivenKey { reclaimed, unchanged, starts_with_init: false, value: key.into_shared(), inputs }
+        GivenKey { reclaimed, changed, starts_with_init: false, value: key.into_shared(), inputs }
     }
 
     pub(crate) fn key(self, site: &'static Site) -> (Key, CapturedComparisonInputs) {
@@ -296,15 +296,15 @@ fn reclaim_or_create<K: NodeValue>(
     let node: TypedNodeRef<K> = typed(node);
     // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
     let captured: Option<CapturedComparisonInputs> = node.as_node().reclaimed_by_key().captured.lock().clone();
-    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {
-        let same: bool = captured.same(inputs);
+    // None where the node was disposed of since: nothing reruns or loads for it.
+    let changed: Vec<u32> = captured.map_or_else(Vec::new, |captured: CapturedComparisonInputs| {
+        let changed: Vec<u32> = captured.changed(inputs);
         captured.release(node.as_node().identity().runtime());
-        same
+        changed
     });
-    if same {
-        KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node))
-    } else {
-        KeyedLookupOutcome::ReclaimChanged(Reclaimed(node))
+    match changed[..] {
+        [] => KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)),
+        _ => KeyedLookupOutcome::ReclaimChanged(Reclaimed(node), changed),
     }
 }
 

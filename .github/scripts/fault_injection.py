@@ -1893,10 +1893,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_block_gives_a_node_anew_what_the_run_before_did_not",
     ),
     FaultInjectionTest(
-        "N140", "A load that a block gives again, having captured the same, started again (spec §4.7)",
+        "N140", "A load that a block gives again, what it names being the same, started again (spec §4.7)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "partition(|load: &UnstartedLoad| unchanged && gave_a_load(load));",
-        "partition(|load: &UnstartedLoad| unchanged && gave_a_load(load) && false);",
+        "partition(goes_on);",
+        "partition(|load: &UnstartedLoad| goes_on(load) && false);",
         "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
     ),
     FaultInjectionTest(
@@ -1921,6 +1921,14 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "            let dropped: DroppedLoads = dropped.with_the_unstarted_of(block);\n",
         "            let _ = block;\n",
         "edge", "a_value_of_a_loads_code_stands_over_the_own_load_a_block_has_yet_to_start",
+    ),
+    FaultInjectionTest(
+        "N144", "A load of a block started again, over an edit of its node, as something changed that it doesn't name "
+        "(spec §4.7)",
+        "crates/lithia/src/engine/graph/keyed.rs",
+        "self.named.unwrap_or(changed).iter()",
+        "self.named.map_or(changed, |_: &[u32]| changed).iter()",
+        "edge", "turning_the_page_of_a_card_keeps_an_edit_of_its_profile",
     ),
 ]
 

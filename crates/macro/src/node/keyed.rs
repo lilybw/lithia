@@ -169,7 +169,7 @@ pub(super) fn lookup_or_create(
     quote! {
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
-            __lithia_reclaim @ (#lithia::__private::KeyedLookupOutcome::ReclaimChanged(_) | #lithia::__private::KeyedLookupOutcome::CreateFresh) => {
+            __lithia_reclaim @ (#lithia::__private::KeyedLookupOutcome::ReclaimChanged(..) | #lithia::__private::KeyedLookupOutcome::CreateFresh) => {
                 #create
             }
             #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => {

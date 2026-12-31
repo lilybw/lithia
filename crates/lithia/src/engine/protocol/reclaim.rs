@@ -16,7 +16,9 @@ use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, has_key};
+use crate::engine::graph::keyed::{
+    CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadExpression, has_key,
+};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
@@ -156,23 +158,24 @@ pub(crate) fn refresh<Body: BodyPart>(
 }
 
 /// Hands a reclaimed source node what the new creation's block left as it ran, each compared for itself: a value with the
-/// one given last, a load by all that the block captures, which `unchanged` compares (spec §4.7, §10.1, Keyed nodes).
+/// one given last, a load by its expression and which of what that names `changed` (spec §4.7, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
     inputs: CapturedComparisonInputs,
-    unchanged: bool,
+    changed: &[u32],
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
-    let gave_a_load = |load: &UnstartedLoad| -> bool {
-        matches!(node.as_node().reclaimed_by_key().last_given.lock().of(load.load.output), LastGiven::Load)
+    let goes_on = |load: &UnstartedLoad| -> bool {
+        let last: LastGiven = node.as_node().reclaimed_by_key().last_given.lock().of(load.load.output);
+        let expression: LoadExpression = load.written_in.expression;
+        matches!(last, LastGiven::Load(last) if last == expression) && !expression.names_any(changed)
     };
-    let (given_already, starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
-        loads.into_iter().partition(|load: &UnstartedLoad| unchanged && gave_a_load(load));
+    let (given_already, starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) = loads.into_iter().partition(goes_on);
     let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
     // Each run is compared with the one before it: what this one gives nothing, the next gives anew. A load that starts is
     // noted once it takes its place.
@@ -210,11 +213,11 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
         keep_inputs(node, inputs);
         return;
     }
-    let started: Vec<Option<u32>> = starting.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    let started: Vec<(Option<u32>, LastGiven)> = starting.iter().map(UnstartedLoad::given).collect();
     replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
         body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), dropped)
     });
-    note_given(node.as_node(), started.into_iter().map(|output: Option<u32>| (output, LastGiven::Load)));
+    note_given(node.as_node(), started);
 }
 
 /// Notes what the maker of `node` gave its outputs and its own value.

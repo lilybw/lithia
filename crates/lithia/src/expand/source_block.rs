@@ -233,7 +233,7 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
         .options
         .keyed
         .given()
-        .filter(|key: &&mut KeyGiven| key.0.unchanged)
+        .filter(|key: &&mut KeyGiven| key.0.changed.is_empty())
         .and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
     let Some(reclaimed) = reclaimed else { return Err(given) };
     let node: TypedNodeRef<K> = typed(reclaimed);
@@ -258,10 +258,10 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     loads: Vec<UnstartedLoad>,
 ) -> SourceHandle<K> {
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let keyed: GivenKey = found_by_key(given.options.keyed);
-    let unchanged: bool = keyed.unchanged;
+    let mut keyed: GivenKey = found_by_key(given.options.keyed);
+    let changed: Vec<u32> = std::mem::take(&mut keyed.changed);
     let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
-    refresh_by_block(&node, own, loads, captures, unchanged, given.options.equals, &given.outputs);
+    refresh_by_block(&node, own, loads, captures, &changed, given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))
 }

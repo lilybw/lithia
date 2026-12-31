@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
+use crate::engine::graph::keyed::LoadExpression;
 use crate::engine::graph::load::once_there;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
@@ -378,6 +379,7 @@ impl ReturnsValue {
         body: Body,
         end: E,
         _out: OutputIndex<K>,
+        _expression: LoadExpression,
     ) -> impl FnOnce() -> Option<K> + use<Body, R, E, K>
     where
         Body: FnOnce() -> R,
@@ -388,7 +390,7 @@ impl ReturnsValue {
 }
 
 /// Hands the future a body returned over as the node's own value, or as nothing where it gives none.
-pub(super) fn hand_returned<F, E, K>(returned: F, end: E) -> Option<K>
+pub(super) fn hand_returned<F, E, K>(returned: F, end: E, expression: LoadExpression) -> Option<K>
 where
     K: NodeValue,
     F: IntoFuture<IntoFuture: Send + 'static>,
@@ -396,7 +398,7 @@ where
 {
     let returned: F::IntoFuture = returned.into_future();
     let value = async move { end.last_item(returned.await).map(|last: K| Arc::new(last) as AnyValue) };
-    run_emits::hand(run_of_this_body(), None, Box::pin(value));
+    run_emits::hand(run_of_this_body().giving(expression), None, Box::pin(value));
     None
 }
 
@@ -416,6 +418,7 @@ impl ReturnsAwaited {
         body: Body,
         end: E,
         _out: OutputIndex<K>,
+        expression: LoadExpression,
     ) -> impl FnOnce() -> Option<K> + use<Body, F, E, K>
     where
         K: NodeValue,
@@ -423,7 +426,7 @@ impl ReturnsAwaited {
         F: IntoFuture<IntoFuture: Send + 'static>,
         E: LastItem<F::Output, K>,
     {
-        move || hand_returned(body(), end)
+        move || hand_returned(body(), end, expression)
     }
 }
 

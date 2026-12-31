@@ -9,6 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
+use crate::engine::graph::keyed::LoadExpression;
 use crate::engine::graph::node::{AsyncFn, BodyCode, BoxFut};
 use crate::engine::graph::parts::chroma;
 use crate::expand::awaited::{ReturnsAwaited, ReturnsValue, hand_returned};
@@ -154,6 +155,6 @@ impl ReturnsAwaited {
         F: IntoFuture<IntoFuture: Send + 'static>,
         E: LastItem<F::Output, K>,
     {
-        DerivedBody::called(move || hand_returned(body(), end), true)
+        DerivedBody::called(move || hand_returned(body(), end, LoadExpression::default()), true)
     }
 }

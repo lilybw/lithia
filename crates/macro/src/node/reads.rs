@@ -247,7 +247,7 @@ impl DerefReads {
 }
 
 /// Whether `op` assigns, as `+=` does; its left side is a place, not an operand.
-fn assigns(op: &syn::BinOp) -> bool {
+pub(super) fn assigns(op: &syn::BinOp) -> bool {
     use syn::BinOp::*;
     matches!(
         op,
