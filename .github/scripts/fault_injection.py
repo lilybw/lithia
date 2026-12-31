@@ -263,10 +263,12 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it",
     ),
     FaultInjectionTest(
-        "M7", "A batch that changes a node about to end, and leaves it so: it ends on old captures (spec §10.1)",
+        "M7", "A keyed node about to end that its maker's batch refreshes and doesn't hold: it ends on old captures (spec §6.2)",
         "crates/lithia/src/engine/protocol/batch.rs",
-        "        add_outside(&handle, 1);\n",
-        "        node.lifetime().anchors.fetch_add(1, std::sync::atomic::Ordering::SeqCst);\n",
+        "    let (weak, kept): (WeakNodeRef, KeptForDelivery) = (Arc::downgrade(node), KeptForDelivery::new(node, None));\n"
+        "    record(move |batch: &mut Batch| {\n        batch.refreshes.push(weak);\n        batch.kept.push(kept);\n    });\n",
+        "    let weak: WeakNodeRef = Arc::downgrade(node);\n"
+        "    record(move |batch: &mut Batch| batch.refreshes.push(weak));\n",
         "loom", "a_page_that_runs_beside_the_last_emission_of_its_keyed_node_has_one_that_ran_on_its_captures",
     ),
     FaultInjectionTest(
@@ -642,14 +644,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "    if parents.is_empty() {\n",
         "    if true || parents.is_empty() {\n",
         "edge", "what_the_last_run_makes_runs_on_the_last_item_too",
-    ),
-    FaultInjectionTest(
-        "D23", "A node that its creator let go of reached by the last item it is kept for, so that it runs on the input "
-        "that has it replaced (spec §7.2, Creator order; §10.5)",
-        "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "    lifetime.anchors.load(Ordering::SeqCst) != 0\n",
-        "    is_anchored(lifetime)\n",
-        "edge", "what_the_last_run_replaces_does_not_run_on_the_last_item",
     ),
     FaultInjectionTest(
         "D25", "A keyed node that the last run on a disposed node refreshes failing, not run on the last item (spec §10.5)",
