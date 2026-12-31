@@ -90,25 +90,28 @@ async fn the_ten_seconds_begin_as_the_node_can_change_no_more() {
 #[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_run_that_supersedes_another_keeps_to_the_same_ten_seconds() {
     let base: usize = lithia::testing::live_nodes().await;
-    let started: Arc<AtomicUsize> = Arc::default();
-    let starts: Arc<AtomicUsize> = started.clone();
+    let (started, seconds): (Arc<AtomicUsize>, Arc<AtomicUsize>) = Default::default();
+    let (starts, notes): (Arc<AtomicUsize>, Arc<AtomicUsize>) = (started.clone(), seconds.clone());
+    let since: Instant = Instant::now();
     let price: SourceHandle<u32> = node!(1).scoped();
     let rates: SourceHandle<u32> = node!(0);
     node!(async |price, rates| (shown: u32) {
+        let _ends: NotesWhenItEnds = NotesWhenItEnds { since: *since, seconds: notes.clone() };
         starts.fetch_add(1, Ordering::SeqCst);
         emit { shown: *price.get() * *rates.get() };
         sleep(Duration::from_secs(3)).await;
     });
     sleep(Duration::from_secs(1)).await;
     let before: usize = started.load(Ordering::SeqCst);
-    let dropped: Instant = Instant::now();
     drop(price);
-    while lithia::testing::live_nodes().await != base + 1 {
+    sleep(Duration::from_millis(500)).await;
+    for _ in 0..12 {
         rates.update(|rate: &u32| rate + 1);
         sleep(Duration::from_secs(1)).await;
     }
-    assert!(started.load(Ordering::SeqCst) - before > 5, "each change supersedes the run");
-    assert_eq!(dropped.elapsed().as_secs(), 10);
+    assert_eq!(started.load(Ordering::SeqCst) - before, 10, "each change supersedes the run, until the node ends");
+    assert_eq!(seconds.load(Ordering::SeqCst), 11);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
 /// A load of an earlier run that hangs may still land, so no emission of the run at work is the last, and the time ends the
@@ -116,11 +119,13 @@ async fn a_run_that_supersedes_another_keeps_to_the_same_ten_seconds() {
 #[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_load_that_hangs_beside_a_run_that_emits_ends_with_the_ten_seconds() {
     let base: usize = lithia::testing::live_nodes().await;
-    let beats: Arc<AtomicUsize> = Arc::default();
-    let counts: Arc<AtomicUsize> = beats.clone();
+    let (beats, seconds): (Arc<AtomicUsize>, Arc<AtomicUsize>) = Default::default();
+    let (counts, notes): (Arc<AtomicUsize>, Arc<AtomicUsize>) = (beats.clone(), seconds.clone());
+    let since: Instant = Instant::now();
     let price: SourceHandle<u32> = node!(1).scoped();
     let rates: SourceHandle<u32> = node!(0);
     node!(async |price, rates| (slow: u32) {
+        let _ends: NotesWhenItEnds = NotesWhenItEnds { since: *since, seconds: notes.clone() };
         let _: u32 = *price.get();
         if *rates.get() == 0 {
             emit { slow: std::future::pending::<u32>() };
@@ -133,13 +138,12 @@ async fn a_load_that_hangs_beside_a_run_that_emits_ends_with_the_ten_seconds() {
     sleep(Duration::from_secs(1)).await;
     rates.set(1);
     sleep(Duration::from_millis(500)).await;
-    let (dropped, before): (Instant, usize) = (Instant::now(), beats.load(Ordering::SeqCst));
+    let before: usize = beats.load(Ordering::SeqCst);
     drop(price);
-    while lithia::testing::live_nodes().await != base + 1 {
-        sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(dropped.elapsed().as_secs(), 10);
+    sleep(Duration::from_secs(12)).await;
     assert_eq!(beats.load(Ordering::SeqCst) - before, 10);
+    assert_eq!(seconds.load(Ordering::SeqCst), 11);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
 /// The nodes of a cycle hold each other, so none is to be culled, and no time limit ends the run at work.

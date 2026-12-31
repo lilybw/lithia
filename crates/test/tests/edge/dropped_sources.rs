@@ -250,13 +250,21 @@ async fn a_scoped_source_let_go_of_with_a_change_awaits_no_load_after_it() {
     let price: SourceHandle<u32> = node!(1).scoped();
     let seen: Seen = seen_of(&price);
     until(|| values(&seen) == [1]).await;
+    let (held, mut let_go): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     price.set(5);
-    price.load(std::future::pending::<u32>());
-    let dropped: tokio::time::Instant = tokio::time::Instant::now();
+    price.load(async move {
+        let _held: oneshot::Sender<()> = held;
+        std::future::pending::<u32>().await
+    });
     drop(price);
-    until_live(base).await;
-    assert!(dropped.elapsed() < Duration::from_secs(10), "it was given the time of a last emission");
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        let_go.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed),
+        "the load has gone, with no time of its own"
+    );
     assert_eq!(values(&seen), [1, 5]);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 /// A scoped one let go of in the batch of a write goes on for what lives and may write it, as it does let go of later.
