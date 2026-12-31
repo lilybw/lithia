@@ -77,6 +77,12 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     }
     match output {
         None => {
+            // Its living outputs go on without it: what it emitted last may have been under way to their readers.
+            for reader in host.scheduling().subscribers() {
+                let newest: Stamp = last_item::newest_change_from(reader.as_node(), host);
+                last_item::lost(&reader, None, newest);
+                lost.push((reader, newest));
+            }
             // A ghost supports nothing: its targets, creations and the children of its own value lose its edges.
             support::counts::settle_later(host.clone());
             host.wake_state_streams();
