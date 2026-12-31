@@ -125,12 +125,7 @@ pub(super) fn returned_kind(held: bool) -> TokenStream {
 
 impl<'a> LowerEmit<'a> {
     /// Lowers the emits of a body, to `outputs` and the node's own value, whose type is known if `held`.
-    pub(super) fn new(
-        outputs: &'a [OutputSpec],
-        held: bool,
-        no_node: Option<&'static str>,
-        load_names: Option<&'a LoadNames<'a>>,
-    ) -> LowerEmit<'a> {
+    pub(super) fn new(outputs: &'a [OutputSpec], held: bool, no_node: Option<&'static str>) -> LowerEmit<'a> {
         let mut typed: HashSet<String> = outputs
             .iter()
             .enumerate()
@@ -140,12 +135,12 @@ impl<'a> LowerEmit<'a> {
         if held {
             typed.insert(node_token().to_string());
         }
-        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), load_names, errors: None }
+        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), load_names: None, errors: None }
     }
 
     /// The emit of `written` to what `token` writes: its type says whether it is called, handed over or written as it is,
-    /// and parentheses keep it (spec §3.1, §3.6). `as_written` is `written` before the emits in it were lowered.
-    fn emit_of(&mut self, token: &Ident, written: &Expr, as_written: &Expr, at: Span) -> TokenStream {
+    /// and parentheses keep it (spec §3.1, §3.6). A keyed block's says which expression is `giving` it.
+    fn emit_of(&mut self, token: &Ident, written: &Expr, giving: Option<TokenStream>, at: Span) -> TokenStream {
         let of_value: Span = syn::spanned::Spanned::span(written);
         let lithia: TokenStream = crate::krate::lithia_at(of_value);
         let known: bool = !self.typed.insert(token.to_string());
@@ -182,14 +177,9 @@ impl<'a> LowerEmit<'a> {
             };
             (quote!(let __lithia_written = #written; #probes), value)
         };
-        let place: usize = self.awaits.len();
-        let awaits: Ident = emit_awaits(place);
+        let awaits: Ident = emit_awaits(self.awaits.len());
         self.awaits.push(token.clone());
         let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia_at(at), run_token());
-        let giving: Option<TokenStream> = self.load_names.map(|names: &LoadNames<'_>| {
-            let expression: TokenStream = names.expression(place, Some(as_written));
-            quote!(.giving(#expression))
-        });
         let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run #giving, __lithia_value));
         quote!({
             #binding
@@ -297,7 +287,10 @@ impl VisitMut for LowerEmit<'_> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut emits: Vec<TokenStream> = Vec::new();
         for field in &mut lit.fields {
-            let as_written: Expr = field.expr.clone();
+            let giving: Option<TokenStream> = self.load_names.map(|names: &LoadNames<'_>| {
+                let expression: TokenStream = names.expression(self.awaits.len(), Some(&field.expr));
+                quote!(.giving(#expression))
+            });
             self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
@@ -315,7 +308,7 @@ impl VisitMut for LowerEmit<'_> {
                 combine(&mut self.errors, syn::Error::new_spanned(name, format!("{what}`{name}` is named twice")));
                 continue;
             }
-            emits.push(self.emit_of(&token, &field.expr, &as_written, name.span()));
+            emits.push(self.emit_of(&token, &field.expr, giving, name.span()));
         }
         // One write a name, in the order written (spec §3.6).
         *expr = syn::parse_quote!({ #(#emits)* });
@@ -745,7 +738,8 @@ pub(super) fn expand_source_host(
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
     let load_names: Option<LoadNames<'_>> = key.map(|_: &KeyArg| LoadNames::of(block, &names));
-    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node, load_names.as_ref());
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
+    lower.load_names = load_names.as_ref();
     lower.visit_block_mut(&mut body);
     let awaits: Vec<Ident> = lower.awaits;
     if let Some(errors) = lower.errors {

@@ -167,17 +167,13 @@ impl CapturedComparisonInputs {
 #[doc(hidden)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct LoadExpression {
-    place: u32,
+    /// Its place among the block's expressions.
+    pub place: u32,
     /// None where what it names can't be told: any input counts.
-    named: Option<&'static [u32]>,
+    pub named: Option<&'static [u32]>,
 }
 
 impl LoadExpression {
-    /// The expression at `place` among its block's.
-    pub fn new(place: u32, named: Option<&'static [u32]>) -> LoadExpression {
-        LoadExpression { place, named }
-    }
-
     /// Whether it names one of the inputs that `changed`.
     pub(crate) fn names_any(self, changed: &[u32]) -> bool {
         self.named.unwrap_or(changed).iter().any(|index: &u32| changed.contains(index))

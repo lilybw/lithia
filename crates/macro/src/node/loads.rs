@@ -4,7 +4,7 @@
 //! What the expression of each load of a keyed block names of what the block captures, by which the load goes on or
 //! starts again as the block reruns (spec §4.7).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::quote;
@@ -16,14 +16,15 @@ use lithia_parsing::syntax::ExitScan;
 use super::reads::assigns;
 use crate::captures::CaptureAnalyzer;
 
+/// What a block captures, by index, that something in it stands for; None where that can't be told.
+type NamedCaptures = Option<BTreeSet<usize>>;
+
 /// The names of a block that its loads may name: those it captures, and those it binds.
 pub(super) struct LoadNames<'a> {
     /// What the block captures, in the order it is compared in; `self` comes after.
     captured: &'a [Ident],
-    /// The values that each name bound by a plain `let name = value;` stands for.
-    plain: HashMap<String, Vec<&'a Expr>>,
-    /// The names bound in any other way, or changed: what they stand for can't be told.
-    untold: HashSet<String>,
+    /// The names that the block binds or changes: only what a plain `let name = value;` binds can be told.
+    locals: HashMap<String, NamedCaptures>,
     /// Whether the block has a `macro_rules!`, a use of which hides what it names.
     has_own_macro: bool,
     /// The one expression whose value the block returns, if there is one.
@@ -38,8 +39,7 @@ impl<'a> LoadNames<'a> {
             Some(Stmt::Expr(last, None)) if !exits.found => Some(last),
             _ => None,
         };
-        let (plain, untold): (HashMap<String, Vec<&Expr>>, HashSet<String>) = (HashMap::new(), HashSet::new());
-        let mut names: LoadNames<'_> = LoadNames { captured, plain, untold, has_own_macro: false, returned };
+        let mut names: LoadNames<'_> = LoadNames { captured, locals: HashMap::new(), has_own_macro: false, returned };
         names.visit_block(block);
         names
     }
@@ -47,41 +47,36 @@ impl<'a> LoadNames<'a> {
     /// The `LoadExpression` of `written`, the expression at `place` among the block's.
     pub(super) fn expression(&self, place: usize, written: Option<&Expr>) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
-        let mut named: BTreeSet<usize> = BTreeSet::new();
-        let told: bool = !self.has_own_macro
-            && written.is_some_and(|written: &Expr| self.names(written, &mut named, &mut HashSet::new()));
-        let (place, named): (Literal, Vec<Literal>) =
-            (Literal::usize_unsuffixed(place), named.into_iter().map(Literal::usize_unsuffixed).collect());
-        let named: TokenStream = match told {
-            true => quote!(::core::option::Option::Some(&[#(#named),*])),
-            false => quote!(::core::option::Option::None),
-        };
-        quote!(#lithia::__private::LoadExpression::new(#place, #named))
+        let place: Literal = Literal::usize_unsuffixed(place);
+        let named: NamedCaptures =
+            written.filter(|_: &&Expr| !self.has_own_macro).and_then(|e: &Expr| self.named_by(e));
+        let named: TokenStream =
+            match named.map(|named: BTreeSet<usize>| named.into_iter().map(Literal::usize_unsuffixed)) {
+                Some(named) => quote!(::core::option::Option::Some(&[#(#named),*])),
+                None => quote!(::core::option::Option::None),
+            };
+        quote!(#lithia::__private::LoadExpression { place: #place, named: #named })
     }
 
-    /// Adds what `written` names of the captures to `named`, through the `let`s not `seen` yet; whether all can be told.
-    fn names(&self, written: &Expr, named: &mut BTreeSet<usize>, seen: &mut HashSet<String>) -> bool {
+    /// The captures that `written` names, itself or through the block's own names.
+    fn named_by(&self, written: &Expr) -> NamedCaptures {
         let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
         free.expr(written);
-        named.extend(free.uses_self.then_some(self.captured.len()));
-        let used = free.found.iter().map(|name: &Ident| (name, false));
-        used.chain(free.called.iter().map(|name: &Ident| (name, true))).all(|(name, is_called): (&Ident, bool)| {
-            let at: Option<usize> = self.captured.iter().position(|captured: &Ident| captured == name);
-            named.extend(at);
-            let name: String = name.to_string();
-            let values: Option<&Vec<&Expr>> = self.plain.get(&name);
-            !self.untold.contains(&name)
-                && (is_called || at.is_some() || values.is_some())
-                && (!seen.insert(name)
-                    || values.into_iter().flatten().all(|value: &&Expr| self.names(value, named, seen)))
-        })
+        let mut named: BTreeSet<usize> = free.uses_self.then_some(self.captured.len()).into_iter().collect();
+        for name in free.found.iter().chain(&free.called) {
+            named.extend(self.captured.iter().position(|captured: &Ident| captured == name));
+            if let Some(stands_for) = self.locals.get(&name.to_string()) {
+                named.extend(stands_for.as_ref()?);
+            }
+        }
+        Some(named)
     }
 
     /// Notes that the block changes what `target` names.
     fn changes(&mut self, target: &Expr) {
         let mut free: CaptureAnalyzer = CaptureAnalyzer::new();
         free.expr(target);
-        self.untold.extend(free.found.iter().map(Ident::to_string));
+        self.locals.extend(free.found.iter().map(|name: &Ident| (name.to_string(), None)));
     }
 }
 
@@ -91,20 +86,22 @@ impl<'a> Visit<'a> for LoadNames<'a> {
             Pat::Type(typed) => &typed.pat,
             pat => pat,
         };
-        match (pat, &local.init) {
-            (
-                Pat::Ident(PatIdent { ident, by_ref: None, mutability: None, subpat: None, .. }),
-                Some(LocalInit { expr, diverge: None, .. }),
-            ) => {
-                self.plain.entry(ident.to_string()).or_default().push(expr);
-                self.visit_expr(expr);
-            }
-            _ => syn::visit::visit_local(self, local),
-        }
+        let (
+            Pat::Ident(PatIdent { ident, by_ref: None, mutability: None, subpat: None, .. }),
+            Some(LocalInit { expr, diverge: None, .. }),
+        ) = (pat, &local.init)
+        else {
+            return syn::visit::visit_local(self, local);
+        };
+        self.visit_expr(expr);
+        let before: NamedCaptures = self.locals.remove(&ident.to_string()).unwrap_or_else(|| Some(BTreeSet::new()));
+        let stands_for: NamedCaptures =
+            before.zip(self.named_by(expr)).map(|(a, b): (BTreeSet<usize>, BTreeSet<usize>)| &a | &b);
+        self.locals.insert(ident.to_string(), stands_for);
     }
 
     fn visit_pat_ident(&mut self, bound: &'a PatIdent) {
-        self.untold.insert(bound.ident.to_string());
+        self.locals.insert(bound.ident.to_string(), None);
         syn::visit::visit_pat_ident(self, bound);
     }
 

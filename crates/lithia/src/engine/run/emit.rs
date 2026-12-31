@@ -43,12 +43,8 @@ pub struct RunOfBody {
 impl RunOfBody {
     /// The run `run` of `node`.
     pub(crate) fn of(node: &dyn AnyNode, run: &RunControl) -> RunOfBody {
-        RunOfBody {
-            node: node.identity().id,
-            run: run.id(),
-            site: node.identity().site,
-            expression: LoadExpression::default(),
-        }
+        let (node, site): (NodeId, &'static Site) = (node.identity().id, node.identity().site);
+        RunOfBody { node, run: run.id(), site, expression: LoadExpression::default() }
     }
 
     /// The run which makes a source node at `site`, before the node exists.
