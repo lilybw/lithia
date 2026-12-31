@@ -29,10 +29,10 @@ error: lithia reserves `node` for access to a node's state, error and value: ren
    |                                    ^^^^
 
 error: lithia reserves `node` for access to a node's state, error and value: rename this output
-  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:15:42
+  --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:15:44
    |
-15 |     let _after_host_type = node!(|n|: u8 node { emit { node: *n.get() }; 0 });
-   |                                          ^^^^
+15 |     let _after_host_type = node!(|n| -> u8 node { emit { node: *n.get() }; 0 });
+   |                                            ^^^^
 
 error: lithia reserves `node` for access to a node's state, error and value: rename this output
   --> tests/compile_errors/outputs_and_fields/sub_node_named_node.rs:16:31

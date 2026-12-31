@@ -25,7 +25,7 @@ fn make(n: &SourceHandle<u32>) -> Order {
         pub total: u64 = |id| u64::from(*id.get()) * 10,
         pub seen: u32 = n.accessor(),
         pub size: size,
-        pub label: |id|: String (pub upper: String, lower: String) {
+        pub label: |id| -> String (pub upper: String, lower: String) {
             emit { upper: format!("#{}", id.get()), lower: format!("{}", id.get()) };
             format!("{}", id.get())
         },

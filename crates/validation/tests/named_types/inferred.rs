@@ -14,7 +14,7 @@ pub fn joined(start: u32) -> Joined {
     let doubled: DerivedHandle<u32> = node!(|n| *n.get() * 2);
     let read: Accessor<u32> = n.accessor();
     let five = node!(5u64);
-    let size: Size = node!(pub w: 3u8, pub h: |w|: u8 { *w.get() + 1 });
+    let size: Size = node!(pub w: 3u8, pub h: |w| -> u8 { *w.get() + 1 });
     let joined: Joined = node!(
         pub start: start,
         pub doubled: u32 = doubled.clone(),

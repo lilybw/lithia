@@ -142,7 +142,7 @@ pub struct NodeInput {
     pub paths: Vec<DepPath>,
     /// A closure's plain parameters, where its parameters may also bind outputs' paths.
     pub plain_params: Option<Vec<String>>,
-    /// The node's own type, `|…|: T`, if written; its body's value is of it
+    /// The node's own type, `|…| -> T`, if written; its body's value is of it
     /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
     pub ty: Option<Type>,
     /// The options after the value, in the order written.

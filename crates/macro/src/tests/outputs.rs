@@ -36,15 +36,15 @@ const FORMS: &[(&str, &str)] = &[
     ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
     ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
     ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),
-    ("own type and outputs", "|n|: u32 (low, high) { emit { low: 1, high: 2 }; 3 }"),
-    ("own type and one output", "|n|: u32 low { emit { low: 1 }; 3 }"),
-    ("own type and one typed output", "|n|: u32 pub low: u8 { emit { low: 1 }; 3 }"),
-    ("own type alone", "|n|: u32 { *n.get() }"),
-    ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
-    ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
+    ("own type and outputs", "|n| -> u32 (low, high) { emit { low: 1, high: 2 }; 3 }"),
+    ("own type and one output", "|n| -> u32 low { emit { low: 1 }; 3 }"),
+    ("own type and one typed output", "|n| -> u32 pub low: u8 { emit { low: 1 }; 3 }"),
+    ("own type alone", "|n| -> u32 { *n.get() }"),
+    ("own type of an async body", "async move |n| -> u32 (low) { emit { low: 1 }; 3 }"),
+    ("own type in a field's form", "w: 2, h: |w| -> u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
     ("the node's own value", "|n| { emit { node: *n.get() } }"),
     ("the node's own value beside outputs", "|n| (low) { emit { node: *n.get(), low: 1 }; 2 }"),
-    ("the node's own value of a typed node", "|n|: u32 (low) { if c { emit { node: 1 } } emit { low: 1 } }"),
+    ("the node's own value of a typed node", "|n| -> u32 (low) { if c { emit { node: 1 } } emit { low: 1 } }"),
     ("the node's own value of a source host-node", "(low) { if c { emit { node: 1 } } emit { low: 1 } }, { init: 0 }"),
     ("the node's own value from a block", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
     ("the node's own value of a keyed node", "|n| { emit { node: *n.get() } }, { key: 1u8 }"),
@@ -123,13 +123,16 @@ const ERRORS: &[(&str, &str, &str)] = &[
     ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a type on an output dependency", "|b.c: u32| *b.c.get()", "only a plain name takes a type"),
     ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
-    ("an expression after the own type", "|n|: u32 *n.get()", "after the node's own type come its outputs and a block"),
+    (
+        "an expression after the own type",
+        "|n| -> u32 *n.get()",
+        "after the node's own type come its outputs and a block",
+    ),
     (
         "a struct literal after the own type",
-        "|n|: Point { x: 1 }",
+        "|n| -> Point { x: 1 }",
         "a struct literal returned from a body is written in its block",
     ),
-    ("the own type missing", "|n|: { 1 }", "expected the node's own type after `:`"),
 ];
 
 #[test]
@@ -171,7 +174,7 @@ fn an_empty_output_list_makes_the_node_without_one() {
         ("() async move { emit { node: 5 } }", "async move { emit { node: 5 } }"),
         ("() { 5 }", "{ 5 }"),
         ("|n| () { *n.get() }", "|n| { *n.get() }"),
-        ("|n|: u32 () { *n.get() }", "|n|: u32 { *n.get() }"),
+        ("|n| -> u32 () { *n.get() }", "|n| -> u32 { *n.get() }"),
     ] {
         let [with, without]: [String; 2] = [with, without].map(|input: &str| -> String {
             let mut parsed: crate::node::NodeInput = syn::parse_str(input).expect("the input parses");

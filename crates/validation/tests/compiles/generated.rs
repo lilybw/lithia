@@ -16,7 +16,7 @@ struct Shop;
 impl Shop {
     fn open(&self, n: &SourceHandle<u32>) -> &'static str {
         let n: SourceHandle<u32> = n.clone();
-        let till = node!(|n|: u64 (pub coins: u32) {
+        let till = node!(|n| -> u64 (pub coins: u32) {
             emit { coins: *n.get() };
             u64::from(*n.get())
         });
@@ -29,12 +29,12 @@ impl Shop {
 #[lithia::main]
 async fn main() {
     let n: SourceHandle<u32> = node!(1);
-    let typed = node!(|n|: u32 low { emit { low: *n.get() }; 2 });
-    let typed_one = node!(|n|: u8 pub high: u64 { emit { high: 1 }; 3 });
-    let plain: DerivedHandle<i64> = node!(|n|: i64 { i64::from(*n.get()) });
+    let typed = node!(|n| -> u32 low { emit { low: *n.get() }; 2 });
+    let typed_one = node!(|n| -> u8 pub high: u64 { emit { high: 1 }; 3 });
+    let plain: DerivedHandle<i64> = node!(|n| -> i64 { i64::from(*n.get()) });
     let m: SourceHandle<u32> = n.clone();
-    let waiting = node!(async move |m|: String (seen) { emit { seen: *m.get() }; String::new() });
-    let rect = node!(w: 2u32, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() });
+    let waiting = node!(async move |m| -> String (seen) { emit { seen: *m.get() }; String::new() });
+    let rect = node!(w: 2u32, h: |w| -> u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() });
     let inside = || node!(x: 1u8);
     let _: (&DerivedHandle<u32>, &DerivedHandle<u8>, &DerivedHandle<String>) =
         (typed.node.handle(), typed_one.node.handle(), waiting.node.handle());

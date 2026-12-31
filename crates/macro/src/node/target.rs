@@ -29,7 +29,7 @@ pub(crate) enum SubGraphTarget {
     Named {
         /// The type's path from the call's module.
         path: syn::Path,
-        /// Whether its host-node holds `()` for want of a type written, `|ins|: T`.
+        /// Whether its host-node holds `()` for want of a type written, `|ins| -> T`.
         unit: bool,
         /// What its file says each field holds (spec §4.3); `None` for a nested sub-graph, whose outer `node!`
         /// checks its fields.

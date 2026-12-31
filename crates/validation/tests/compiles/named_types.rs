@@ -17,7 +17,7 @@ pub mod forms {
     pub fn all(n: &SourceHandle<u32>) -> (Fields, Derived, Later, Source, Fed) {
         let n: SourceHandle<u32> = n.clone();
         let fields: Fields = node!(pub w: u32 = 2, pub h: u32 = |w| *w.get() + 1, pub(crate) r: u32 = w.accessor());
-        let derived: Derived = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
+        let derived: Derived = node!(|n| -> u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
         let later: Later = node!(async |n| (pub low: u32) { emit { low: *n.get() } });
         let source: Source = node!((pub low: u32) { emit { low: 1 } });
         let fed: Fed = node!((pub low: u32 { init: 0 }) async { emit { low: 2 } });
@@ -43,13 +43,13 @@ pub mod forms {
     /// Named nodes whose bodies emit their own value themselves, of the type written, beside outputs and alone.
     pub fn own_values(n: &SourceHandle<u32>) -> (Admitted, Sifted) {
         let n: SourceHandle<u32> = n.clone();
-        let admitted: Admitted = node!(|n|: u32 (pub seen: u32) {
+        let admitted: Admitted = node!(|n| -> u32 (pub seen: u32) {
             emit { seen: *n.get() };
             if *n.get() > 3 {
                 emit { node: *n.get() }
             }
         });
-        let sifted: Sifted = node!(|n|: u32 { if *n.get() > 3 { emit { node: *n.get() } } });
+        let sifted: Sifted = node!(|n| -> u32 { if *n.get() > 3 { emit { node: *n.get() } } });
         (admitted, sifted)
     }
 
@@ -123,8 +123,8 @@ async fn main() {
     let _: (&DerivedHandle<u32>, &SourceHandle<u32>) = (&logged.low, &endless.high);
 
     let m: SourceHandle<u32> = n.clone();
-    let unnamed = node!(|m|: u64 (pub low: u32) { emit { low: *m.get() }; u64::from(*m.get()) });
+    let unnamed = node!(|m| -> u64 (pub low: u32) { emit { low: *m.get() }; u64::from(*m.get()) });
     let _ = exercise!(unnamed);
-    let named: Till = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
+    let named: Till = node!(|n| -> u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
     let _: Till = exercise!(named);
 }

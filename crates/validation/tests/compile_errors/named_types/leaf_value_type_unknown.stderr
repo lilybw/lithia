@@ -10,7 +10,7 @@ error: `-2.5` does not say the type of `Negative`'s value: it is a number withou
 18 |     let negative: Negative = node!(-2.5);
    |                                    ^^^^
 
-error: this closure does not say the type of `Closure`'s value; write it after its parameters or its arrow, as `|n|: T { … }` or `|n| -> T { … }`
+error: this closure does not say the type of `Closure`'s value; write it after its arrow, as `|n| -> T { … }`
   --> tests/compile_errors/named_types/leaf_value_type_unknown.rs:19:34
    |
 19 |     let closure: Closure = node!(|n| *n.get() + 1);

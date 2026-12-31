@@ -147,10 +147,9 @@ fn nodes(b: Split) {
     let fields = node!(a: u32 = 1, b: /*field*/a, c: |a| (o) { emit { o: 1 } }, d: /*before_own*/d);
     let named: Size = node!(w: 1u32);
     let kept = node!((/*kept*/n));
-    let typed = node!(|n|: u64 { 1 });
-    let returned = node!(|n| -> u8 { 1 });
+    let typed = node!(|n| -> u64 { 1 });
     let waited = node!(async { 1 });
-    take(/*made*/made, /*named*/named, /*kept_node*/kept, /*typed*/typed, /*returned*/returned, /*waited*/waited);
+    take(/*made*/made, /*named*/named, /*kept_node*/kept, /*typed*/typed, /*waited*/waited);
 }
 "#;
 
@@ -180,7 +179,6 @@ fn a_node_call_binds_its_fields_and_renames_and_its_dependencies_are_the_names_a
         BindingInit::Node(BoundNodeForm::Value { value: Box::new(kept), kept: true })
     );
     assert_eq!(shape("typed", "typed"), BindingInit::Node(BoundNodeForm::Derived(Some("u64".to_owned()))));
-    assert_eq!(shape("returned", "returned"), BindingInit::Node(BoundNodeForm::Derived(Some("u8".to_owned()))));
     assert_eq!(shape("waited", "waited"), BindingInit::Node(BoundNodeForm::Async(None)));
 }
 
@@ -276,7 +274,7 @@ fn make(start: u32, a: &Accessor<u8>, view: SizeAccessor) -> Pos {
         b: flag,
         l: x.accessor(),
         m: x,
-        h: |n|: u16 { 1 },
+        h: |n| -> u16 { 1 },
         q: 2u64,
         inner: node!(i: y, j: node!(n)),
     );
@@ -422,8 +420,7 @@ fn leaves(n: SourceHandle<u32>, d: DerivedHandle<u8>, plain: Pos) {
     let made = make();
     let five = 5;
     let a: A = node!(5u8);
-    let b: B = node!(|n|: u64 { 1 });
-    let c: C = node!(|n| -> i16 { 1 });
+    let b: B = node!(|n| -> u64 { 1 });
     let e: E = node!(n.accessor());
     let f: F = node!(d);
     let g: G = node!("text", { key: 1u8 });
@@ -452,11 +449,10 @@ fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_
         site.inferred.iter().map(held).collect::<Vec<String>>().join("; ")
     };
     // A `node!` of a value whose type is written and no handle, `plain: Pos`, is a source node of it.
-    let typed: Vec<String> = ["A", "B", "C", "E", "F", "G", "H", "S", "R"].map(leaf).to_vec();
-    let expected: [&str; 9] = [
+    let typed: Vec<String> = ["A", "B", "E", "F", "G", "H", "S", "R"].map(leaf).to_vec();
+    let expected: [&str; 8] = [
         "Source u8",
         "Derived u64",
-        "Derived i16",
         "Accessor u32",
         "Derived u8",
         "Source &'static str",
@@ -473,10 +469,10 @@ fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_
     assert!(leaf("J").contains("write it, as `-2.5f64` or `-2.5 as f64`"), "{}", leaf("J"));
     assert_eq!(
         leaf("K"),
-        "this closure does not say the type of `K`'s value; write it after its parameters or its arrow, as `|n|: T \
-         { … }` or `|n| -> T { … }`"
+        "this closure does not say the type of `K`'s value; write it after its arrow, as `|n| -> T \
+         { … }`"
     );
-    assert!(leaf("L").contains("as `async |n|: T { … }` or `async |n| -> T { … }`"), "{}", leaf("L"));
+    assert!(leaf("L").contains("as `async |n| -> T { … }`"), "{}", leaf("L"));
     assert_eq!(
         leaf("M"),
         "this async block does not say the type of `M`'s value; give it an `init` that says it, as `{ init: 0u32 }`, \
@@ -586,7 +582,7 @@ fn deep(n: &SourceHandle<u32>) -> ADeep {
 }
 
 fn earlier_sub_graph() -> AnEarlier {
-    let a: AnEarlier = node!(inner: node!(w: u8 = 1), again: &inner, split: |inner|: u8 (lo: u8) { 1 }, more: split);
+    let a: AnEarlier = node!(inner: node!(w: u8 = 1), again: &inner, split: |inner| -> u8 (lo: u8) { 1 }, more: split);
     a
 }
 

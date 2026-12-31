@@ -50,7 +50,7 @@ pub fn rect() -> Rect {
     let rect: Rect = node!(
         pub w: u32 = 2,
         pub size: node!(pub w: u32 = 3, pub h: u32 = |w| *w.get() + 1, { disposed: MASK }),
-        pub label: |w|: Label (pub upper: String) {
+        pub label: |w| -> Label (pub upper: String) {
             emit { upper: format!("W{}", w.get()) };
             Label(format!("w{}", w.get()))
         },
@@ -61,7 +61,7 @@ pub fn rect() -> Rect {
 /// A derived host-node of its own type with outputs, one of them raw and emitted by its plain name.
 pub fn till(n: &SourceHandle<u32>) -> Till {
     let n: SourceHandle<u32> = n.clone();
-    let till: Till = node!(|n|: u64 (pub coins: u32, pub r#high: bool) {
+    let till: Till = node!(|n| -> u64 (pub coins: u32, pub r#high: bool) {
         /// It's a hundred cents: rustc and the file's own reading print this `'` apart, and agree all the same.
         fn cents(coins: u32) -> u64 {
             u64::from(coins) * 100

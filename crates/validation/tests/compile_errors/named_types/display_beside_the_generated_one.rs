@@ -11,7 +11,7 @@ lithia::types!();
 
 fn make(n: &SourceHandle<u32>) -> Till {
     let n: SourceHandle<u32> = n.clone();
-    let till: Till = node!(|n|: u32 (pub coins: u32) { emit { coins: *n.get() }; *n.get() });
+    let till: Till = node!(|n| -> u32 (pub coins: u32) { emit { coins: *n.get() }; *n.get() });
     till
 }
 
