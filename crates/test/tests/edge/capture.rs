@@ -251,13 +251,13 @@ async fn a_body_passed_through_a_macro_captures_as_written_out() {
     assert_eq!(*value.get(), 21);
 }
 
-/// A body that depends on one field and writes another classifies each by its own uses, as a capture does:
-/// it writes `name` alone, so `id`'s watcher lives no longer than `id` can change (spec §4.2).
+/// A body that depends on one field and writes another classifies each by its own uses, as a capture does: it writes
+/// `name` alone, so the watcher of `id`, a node of its own, lives no longer than `id` can change (spec §4.2).
 #[lithia::test]
 async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     let other: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let user = node!(id: 1u32, name: 0u32);
+    let user = node!(id: node!(1u32), name: node!(0u32));
     node!(|user.id, other| {
         let _ = other.get();
         user.name.set(*user.id.get() + 1);

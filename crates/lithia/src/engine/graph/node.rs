@@ -21,7 +21,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::diag::Diagnostics;
 use crate::engine::exec::fast_path::BackToBackRuns;
-use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator};
+use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, BlockHeldInPlace};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
@@ -240,9 +240,14 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_unstarted_block(&self) -> bool;
     /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
     fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
-    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if what `written` names, an output
-    /// or the node, was not disposed; an async source's block is held in place meanwhile (spec §7.3 item 4, §8, §10.5).
-    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut());
+    /// Calls `act` if `run` is its current run, or, with none given, if what `written` names, an output or the node, was not
+    /// disposed: an async source's block is held in place, and given for a write of its own value (spec §7.3, §8, §10.5).
+    fn while_run_is_current(
+        &self,
+        run: Option<&RunControl>,
+        written: Option<u32>,
+        act: &mut dyn FnMut(Option<&mut dyn BlockHeldInPlace>),
+    );
     /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
     /// A copy of its current comparator, for a value that arrives once the body has run.
@@ -323,6 +328,11 @@ impl dyn AnyNode {
         self.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.key.as_ref())
     }
 
+    /// The keyed part of a node that its key found again.
+    pub(crate) fn reclaimed_by_key(&self) -> &KeyAndCapturedInputs {
+        self.keyed().expect("lithia: a node reclaimed by its key has one")
+    }
+
     /// The lineage its runs' creations descend from: its own, or one under its id for a top-level node.
     pub(crate) fn lineage_root(&self) -> Arc<Lineage> {
         if let Some(lineage) = self.lifetime().lineage() {
@@ -378,13 +388,10 @@ impl dyn AnyNode {
         }
     }
 
-    /// Every value it has, its own and those of its outputs or its parts.
-    pub(crate) fn every_value(&self) -> smallvec::SmallVec<[SubNode; 2]> {
-        let parts: u32 = match self.named_outputs() {
-            Some(outputs) => u32::try_from(outputs.cells.len()).unwrap_or(u32::MAX),
-            None => u32::from(self.visible_state().stamps.parts()),
-        };
-        std::iter::once(SubNode::NODE).chain((0..parts).map(SubNode::part_at)).collect()
+    /// Its own value and the parts of that value; an output is a node of its own, and none of them (spec §7.6).
+    pub(crate) fn own_value(&self) -> smallvec::SmallVec<[SubNode; 2]> {
+        let parts: u8 = if self.named_outputs().is_some() { 0 } else { self.visible_state().stamps.parts() };
+        std::iter::once(SubNode::NODE).chain((0..u32::from(parts)).map(SubNode::part_at)).collect()
     }
 
     /// The index of its edge to `parent`'s sub-node `sub_node`, if it reads it (spec §7.6).
@@ -490,12 +497,20 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         })
     }
 
-    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut()) {
-        let _in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
+    fn while_run_is_current(
+        &self,
+        run: Option<&RunControl>,
+        written: Option<u32>,
+        act: &mut dyn FnMut(Option<&mut dyn BlockHeldInPlace>),
+    ) {
+        let mut in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
             self.body.async_block().map(AsyncBlock::lock);
         let node: &dyn AnyNode = self;
         if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {
-            act();
+            act(in_place
+                .as_deref_mut()
+                .filter(|_: &&mut BlockAndComparator<Body::Value>| written.is_none())
+                .map(|block: &mut BlockAndComparator<Body::Value>| -> &mut dyn BlockHeldInPlace { block }));
         }
     }
 
@@ -589,6 +604,7 @@ pub(crate) fn dangling() -> WeakNodeRef {
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
     use super::*;
+    use crate::engine::graph::keyed::LastGivenValues;
     use crate::engine::graph::lifetime::CreatedInRun;
     use crate::engine::graph::parts::BodyAndValue;
     use std::mem::size_of;
@@ -690,6 +706,7 @@ mod tests {
                 keyed: OptionalPart::made(|| KeyAndCapturedInputs {
                     key: None,
                     captured: Mutex::new(None),
+                    last_given: Mutex::new(LastGivenValues::default()),
                     value_type: TypeId::of::<Body::Value>(),
                 }),
                 write_targets: OptionalPart::made(|| WriteTargets(Box::new([]))),

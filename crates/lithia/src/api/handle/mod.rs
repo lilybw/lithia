@@ -10,10 +10,11 @@ pub(crate) mod reference;
 
 use std::fmt;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{NodeOf, PlainHostHandle, PlainNode, TraceableOrigin};
 use crate::api::handle::readers::{ErrorReader, StateReader};
-use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::handles::{
@@ -40,6 +41,27 @@ pub(crate) enum HandlePart {
     State,
     Error,
 }
+
+impl NodeHandle {
+    /// What it reads of its node.
+    pub(crate) fn sub_node(&self) -> SubNode {
+        match self.part {
+            HandlePart::Value => SubNode::value_of(self.output_index),
+            HandlePart::State => SubNode::state_of(self.output_index),
+            HandlePart::Error => SubNode::error_of(self.output_index),
+        }
+    }
+
+    /// The stamp of the last change of what it reads.
+    pub(crate) fn held_stamp(&self) -> HeldStamp {
+        HeldStamp(self.node.sub_node_stamp(self.sub_node()))
+    }
+}
+
+/// When what a handle reads changed last, a sub-graph's the latest of its nodes'; none for a handle that reads nothing.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HeldStamp(Stamp);
 
 impl fmt::Debug for NodeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -81,6 +103,11 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     }
     #[doc(hidden)]
     fn __lithia_node(&self) -> NodeHandle;
+    /// Calls `each` with every node it reaches: itself, and the sub-nodes of a sub-graph, for `testing::settled`.
+    #[doc(hidden)]
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        each(self.__lithia_node());
+    }
     #[doc(hidden)]
     fn __lithia_move_dep(&self, read_only: bool);
     /// Where the node was created, read without cloning a handle where the type can.
@@ -111,6 +138,9 @@ impl<T: Readable + ?Sized> Readable for &T {
     fn __lithia_node(&self) -> NodeHandle {
         (**self).__lithia_node()
     }
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        (**self).__lithia_each_node(each)
+    }
     /// A body that moves a reference moves no handle: the one it points to stays outside, an anchor.
     fn __lithia_move_dep(&self, _read_only: bool) {}
     fn __lithia_site(&self) -> &'static Site {
@@ -130,6 +160,11 @@ pub trait Identified: sealed::Sealed {
     }
     #[doc(hidden)]
     fn __lithia_node_id(&self) -> NodeId;
+    /// Tells a source node's block apart from one that read an earlier value (spec §4.7).
+    #[doc(hidden)]
+    fn __lithia_held_stamp(&self) -> HeldStamp {
+        HeldStamp::default()
+    }
 }
 
 /// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`, a
@@ -403,6 +438,9 @@ macro_rules! leaf_handle {
         impl<K: NodeValue> Identified for $ty<K> {
             fn __lithia_node_id(&self) -> NodeId {
                 self.place().id()
+            }
+            fn __lithia_held_stamp(&self) -> HeldStamp {
+                self.place().handle().held_stamp()
             }
         }
     )+};

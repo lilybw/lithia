@@ -14,39 +14,37 @@ use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteAddress;
 use crate::engine::context;
 use crate::engine::diag::Diagnostics;
-use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
 use crate::engine::graph::keyed::{
-    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, edges_of, is_duplicate, same_targets,
+    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, LastGiven, LastGivenValues, edges_of,
+    is_duplicate, same_targets,
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::load::ValueOnceThere;
-use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
-use crate::engine::graph::outputs::{AnyValue, OutputCells, drop_first_values};
+use crate::engine::graph::node::{BodyCode, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
+use crate::engine::graph::outputs::{OutputCells, drop_first_values};
 use crate::engine::graph::parts::{
-    BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
-    NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
+    BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoInputs,
+    OptionalPart, OutputsPart, ReplacedCode, WriteTargets,
 };
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
+use crate::engine::lifetime::handles::HandleAnchoring;
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{holds_creations, keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
-use crate::expand::emitting::returned_last;
+use crate::expand::derived_body::DerivedBody;
 use crate::expand::keyed::{self, GivenKey};
-#[cfg(test)]
-use crate::expand::options::DefaultComparator;
 use crate::expand::options::PickDefaultComparator;
+use crate::expand::outputs::DeclaredOutputs;
+use crate::expand::source_block::{GivenSource, SourceBlock};
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
 /// Type-erased dependency of a derived node; requires `Readable`.
@@ -105,10 +103,9 @@ where
     Key: KeyOption,
 {
     let has_body: bool = Body::HAS_BODY;
-    debug_assert_eq!(
-        <Outputs as OptionalPart<NamedOutputs>>::is_present(),
-        !outputs.is_empty(),
-        "lithia: a host-node has outputs, and no other node does"
+    debug_assert!(
+        <Outputs as OptionalPart<NamedOutputs>>::is_present() || outputs.is_empty(),
+        "lithia: outputs for a node that is no host-node"
     );
     debug_assert!(
         <Inputs as OptionalPart<InputEdges>>::is_present() || deps.is_empty(),
@@ -120,20 +117,16 @@ where
     );
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let edges: Edges = edges_of(deps, options.reads.as_deref());
+    let mut starts_with_init: bool = false;
     let (key, captures): (Option<KeyValue>, Option<CapturedInputs>) = match options.keyed.into_given() {
         None => (None, None),
         Some(KeyGiven(mut keyed)) => {
-            if let Some(reclaimed) = keyed.reclaimed.take() {
+            if let Some(reclaimed) = take_reclaimed(&mut keyed, captured) {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
-                // The lookup matched its edges, so it reads what this creation would.
-                if same_targets(node.as_node(), &captured.write_targets) {
-                    reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
-                    return node;
-                }
-                // Its body would write other nodes now: a new node takes the key.
-                let erased: NodeRef = node;
-                unclaim(&erased);
+                reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
+                return node;
             }
+            starts_with_init = keyed.starts_with_init;
             let (key, captures): (KeyValue, CapturedInputs) = GivenKey::key(keyed, site);
             (Some(key), Some(captures))
         }
@@ -184,6 +177,7 @@ where
             Some(key) => KeyAndCapturedInputs {
                 key: Some(key),
                 captured: Mutex::new(captures),
+                last_given: Mutex::new(LastGivenValues::default()),
                 value_type: std::any::TypeId::of::<K>(),
             },
             None => unreachable!("lithia: a keyed record made without its key"),
@@ -192,6 +186,9 @@ where
         chroma: PhantomData,
     }
     .behind_a_handle();
+    if !<Inputs as OptionalPart<InputEdges>>::is_present() {
+        note_first_given(&node, pending, starts_with_init);
+    }
     let erased: NodeRef = node.clone();
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
     if !parents.is_empty() {
@@ -219,6 +216,23 @@ where
     node
 }
 
+/// Notes what the maker of a keyed source node gives it as it is made, which its next run's values are compared with
+/// (spec §10.1, Keyed nodes).
+fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, starts_with_init: bool) {
+    let Some(keyed) = node.keyed() else { return };
+    let own: LastGiven = match node.value().load() {
+        _ if pending => LastGiven::Load,
+        Some(value) if !starts_with_init => LastGiven::Value(Arc::new(value)),
+        _ => LastGiven::Nothing,
+    };
+    let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
+    last_given.note(None, own);
+    for (index, cell) in (0..).zip(node.as_node().outputs()) {
+        let index: u32 = index;
+        last_given.note(Some(index), cell.first_given());
+    }
+}
+
 /// The nodes `deps` depend on, sorted by id and distinct, borrowed from `deps`, which hold them for the whole
 /// creation; the record clones them once.
 fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
@@ -226,6 +240,17 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     parents.sort_by_key(|p: &&NodeRef| p.identity().id);
     parents.dedup_by_key(|p: &mut &NodeRef| p.identity().id);
     parents
+}
+
+/// The node `keyed` reclaimed, which the lookup matched to what this creation reads; where its body would write other
+/// nodes now it is given back, and a new node takes the key.
+pub(super) fn take_reclaimed(keyed: &mut GivenKey, captured: &Captured) -> Option<NodeRef> {
+    let reclaimed: NodeRef = keyed.reclaimed.take()?;
+    if same_targets(reclaimed.as_node(), &captured.write_targets) {
+        return Some(reclaimed);
+    }
+    unclaim(&reclaimed);
+    None
 }
 
 /// Hands a reclaimed node this creation's value, code, captures and comparators, then a rerun; it keeps its lineage
@@ -323,50 +348,6 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
     }
 }
 
-/// The async `block`, which emits, as its source node runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
-pub(super) fn block_of<K, F>(captured: &Captured, block: F) -> CurrentBlock<K>
-where
-    K: NodeValue,
-    F: Future<Output = Option<K>> + Send + 'static,
-{
-    CurrentBlock::brought(BlockCode::Async(leased(captured, block)), captured.lease.clone())
-}
-
-/// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
-fn leased<T, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
-    match captured.lease.clone() {
-        Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
-        None => Box::pin(block),
-    }
-}
-
-pin_project_lite::pin_project! {
-    /// A one-shot block that ends its lease once dropped: fields drop in order, so the lease ends
-    /// after what the block still owns (spec §4.2).
-    struct LeasedBlock<F> {
-        #[pin]
-        block: F,
-        lease: EndsLease,
-    }
-}
-
-impl<F: Future> Future for LeasedBlock<F> {
-    type Output = F::Output;
-
-    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
-        self.project().block.poll(cx)
-    }
-}
-
-/// Ends a lease when dropped.
-struct EndsLease(SharedLease);
-
-impl Drop for EndsLease {
-    fn drop(&mut self) {
-        self.0.end();
-    }
-}
-
 /// A source node with a new outside handle; generic over its value and parts only, so every `node!` shares it.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
@@ -376,7 +357,6 @@ pub(super) fn source_node<K, Chroma, Outputs, Body, Key>(
     value: K,
     code: Body::Code,
     options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> SourceHandle<K>
 where
@@ -386,15 +366,8 @@ where
     Body: BodyPart<Value = K>,
     Key: KeyOption,
 {
-    let node: TypedNodeRef<K> = new_node::<K, Chroma, NoInputs, Outputs, Body, Key>(
-        site,
-        &[],
-        captured,
-        value,
-        code,
-        options.or_implicit(default_comparator),
-        outputs,
-    );
+    let node: TypedNodeRef<K> =
+        new_node::<K, Chroma, NoInputs, Outputs, Body, Key>(site, &[], captured, value, code, options, outputs);
     SourceHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(
@@ -415,7 +388,6 @@ pub(super) fn derived_node<K, Chroma, Outputs, Key>(
     init: K,
     code: BodyCode<K>,
     options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> DerivedHandle<K>
 where
@@ -430,7 +402,7 @@ where
         captured,
         init,
         Some(code),
-        options.or_implicit(default_comparator),
+        options,
         outputs,
     );
     DerivedHandle {
@@ -443,23 +415,55 @@ where
     }
 }
 
-/// Creates a source node holding `value` (spec §3.1).
+/// Creates a source node, which starts with `start` and is fed by `block`: the one entry point of every form of
+/// `node!` whose node depends on nothing (spec §3.1, §3.6, §3.7).
 #[doc(hidden)]
-pub fn source<K: NodeValue, Key: KeyOption>(
+#[allow(private_bounds, reason = "only `node!` calls this")]
+#[inline]
+pub fn source<K, Block, Key, Outputs>(
     site: &'static Site,
-    value: K,
+    captured: &Captured,
+    start: Option<K>,
+    block: Block,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
-) -> SourceHandle<K> {
-    source_node::<K, chroma::Sync, NoOutputs, NoBody<K>, Key>(
-        site,
-        &Captured::default(),
-        value,
-        (),
-        options,
-        default_comparator,
-        Box::new([]),
-    )
+    outputs: Outputs,
+) -> SourceHandle<K>
+where
+    K: NodeValue,
+    Block: SourceBlock<K>,
+    Key: KeyOption,
+    Outputs: DeclaredOutputs,
+{
+    let options: Options<K, Key> = options.or_implicit(default_comparator);
+    block.into_node::<Outputs::Part, Key>(GivenSource { site, captured, start, options, outputs: outputs.into_cells() })
+}
+
+/// Creates a derived node, which holds `init` until its first run ends: the one entry point of every form of `node!`
+/// whose node depends on others (spec §3.1, §3.6, §3.7, §8).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+#[allow(private_bounds, reason = "only `node!` calls this")]
+#[inline]
+pub fn derived<K, Chroma, Key, Outputs>(
+    site: &'static Site,
+    deps: &[NodeHandle],
+    captured: &Captured,
+    init: K,
+    body: DerivedBody<K, Chroma>,
+    options: Options<K, Key>,
+    default_comparator: PickDefaultComparator<K>,
+    outputs: Outputs,
+) -> DerivedHandle<K>
+where
+    K: NodeValue,
+    Chroma: ChromaPart,
+    Key: KeyOption,
+    Outputs: DeclaredOutputs,
+{
+    let options: Options<K, Key> = options.or_implicit(default_comparator);
+    let cells: OutputCells = outputs.into_cells();
+    derived_node::<K, Chroma, Outputs::Part, Key>(site, deps, captured, init, body.code, options, cells)
 }
 
 /// A node with a body but no code and no inputs, which no `node!` form makes and which needs no runtime, whose body
@@ -481,115 +485,19 @@ pub(crate) fn node_with_body_and_no_code(
     let frame: crate::engine::context::Frame =
         crate::engine::context::Frame::new(crate::engine::context::BatchTarget::Scope(Scope::new()));
     let node: SourceHandle<u32> = context::entered(&frame, || {
-        source_node::<u32, chroma::Sync, NoOutputs, BodyAndValue<u32>, crate::api::options::NoKey>(
-            site,
-            &captured,
-            0,
-            None,
-            Options::new(shape),
-            |_: DefaultComparator<u32>| None,
-            Box::new([]),
-        )
+        source_node::<
+            u32,
+            crate::engine::graph::parts::chroma::Sync,
+            crate::engine::graph::parts::NoOutputs,
+            BodyAndValue<u32>,
+            crate::api::options::NoKey,
+        >(site, &captured, 0, None, Options::new(shape), Box::new([]))
     });
     drop(frame.take_recorded());
     // As if its first run had ended: seeded, and its value its first item.
     node.node.as_node().visible_state().phase.store(0, std::sync::atomic::Ordering::SeqCst);
     node.node.as_node().scheduling().lock().creation_undelivered = false;
     node
-}
-
-/// Creates a source node that awaits `value`, a future or an async block that emits nothing, pending with `init` until
-/// then: its run hands `value` over, as `emit { node: value }` would (spec §3.1, §3.6, §8).
-#[doc(hidden)]
-#[inline]
-pub fn source_async<K, F, Key>(
-    site: &'static Site,
-    captured: &Captured,
-    init: K,
-    value: F,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    F: Future<Output = K> + Send + 'static,
-{
-    let value: ValueOnceThere = leased(captured, async move { Some(Arc::new(value.await) as AnyValue) });
-    let load: UnstartedLoad = UnstartedLoad::of_a_new_node(site, value);
-    source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
-        site,
-        captured,
-        init,
-        CurrentBlock::brought(BlockCode::HandsOver(vec![load]), captured.lease.clone()),
-        options,
-        default_comparator,
-        Box::new([]),
-    )
-}
-
-/// Creates a derived node with a synchronous body (spec §3.1).
-#[doc(hidden)]
-#[inline]
-pub fn derived<K, B, Key>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: Fn() -> K + Send + Sync + 'static,
-{
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits: false };
-    derived_node::<K, chroma::Sync, NoOutputs, Key>(
-        site,
-        deps,
-        captured,
-        init,
-        code,
-        options,
-        default_comparator,
-        Box::new([]),
-    )
-}
-
-/// Creates a derived node with an async body (spec §8).
-#[doc(hidden)]
-#[inline]
-pub fn derived_async<K, B, F, Key>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: Fn() -> F + Send + Sync + 'static,
-    F: Future<Output = K> + Send + 'static,
-{
-    let code: BodyCode<K> = BodyCode::Async {
-        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
-        emits: false,
-    };
-    derived_node::<K, chroma::Async, NoOutputs, Key>(
-        site,
-        deps,
-        captured,
-        init,
-        code,
-        options,
-        default_comparator,
-        Box::new([]),
-    )
 }
 
 #[cfg(test)]

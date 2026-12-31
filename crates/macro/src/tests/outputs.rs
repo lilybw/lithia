@@ -11,7 +11,7 @@ const FORMS: &[(&str, &str)] = &[
     ("one output", "|count| following { emit { following: *count.get() + 1 } }"),
     (
         "output options",
-        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1 } }",
+        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1, mid: 2 } }",
     ),
     ("async derived outputs", "async |n| (out { init: 0 }) { tokio::task::yield_now().await; emit { out: *n.get() } }"),
     ("node options after outputs", "|n| (low) { emit { low: *n.get() } }, { disposed: MASK }"),
@@ -29,6 +29,7 @@ const FORMS: &[(&str, &str)] = &[
     ("field of fields", "node!(b: 5)"),
     ("output dependency", "|b.c| *b.c.get() + 1"),
     ("renamed output dependency", "|rect.area as area| *area.get() * 2"),
+    ("renamed dependency", "|area as size, rect.pos.x| size.get() + rect.pos.x.get()"),
     ("output and node dependencies", "|b, b.c, n| *b.get() + *b.c.get() + *n.get()"),
     ("typed outputs", "|n| (pub low: u32 { init: 0 }, high: u32, mid) { emit { low: 1, high: 2, mid: 3 } }"),
     ("typed source outputs", "(pub(crate) x: u32, y: f32) { emit { x: 1, y: 2.0 } }"),
@@ -63,6 +64,12 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|n| (low, high) { emit { low: 1, middle: 0 } }",
         "`middle` is not an output of this node",
     ),
+    (
+        "an output that nothing gives a type",
+        "(out) { }",
+        "`out` is read as an output here, and the braces after it as the body, which never emits it, so it has no type",
+    ),
+    ("a body read as options", "p: (out) { init }", "`{ init }` is read as options here, and `init` needs a value"),
     (
         "emit without outputs",
         "|n| { emit { low: 0 }; *n.get() }",
@@ -105,19 +112,16 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "a node of fields has no body of its own; declare outputs to give it one",
     ),
     (
-        "a path of a path",
-        "|b.c.d| *b.c.d.get()",
+        "a path past a node's state",
+        "|b.node.state().c| *b.get()",
         "dependencies are named by plain identifiers, outputs' paths, and a node's ",
     ),
-    (
-        "an output dependency named twice",
-        "|b.c, b.c| *b.c.get()",
-        "dependencies are named by plain identifiers, outputs' paths, and a node's ",
-    ),
+    ("an output dependency named twice", "|b.c, b.c| *b.c.get()", "each once"),
+    ("one name for two dependencies", "|a as c, b as c| *c.get()", "two dependencies are named `c`"),
     ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
-    ("a type on an output dependency", "|b.c: u32| *b.c.get()", "a dependency on an output takes no type"),
+    ("a type on an output dependency", "|b.c: u32| *b.c.get()", "only a plain name takes a type"),
     ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
     ("an expression after the own type", "|n|: u32 *n.get()", "after the node's own type come its outputs and a block"),
     (
@@ -192,7 +196,7 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 #[test]
 fn a_block_awaits_only_where_its_own_code_does() {
     let runs_in_its_task = |input: &str| -> bool {
-        expanded(input, crate::tests::fixed_naming).expect("expands").contains("source_async")
+        expanded(input, crate::tests::fixed_naming).expect("expands").contains(":: EmittingBlock")
     };
     assert!(runs_in_its_task("{ let v = load().await; emit { node: v } }"));
     // What a macro call holds is the macro's, its name and an `.await` in it too (spec §4.6).
@@ -269,9 +273,9 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
         crate::tests::fixed_naming,
     )
     .expect("expands");
-    let holds = |ty: &str| -> String { format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > }}") };
-    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, holds("String"))), "{built}");
-    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, holds("u8"))), "{built}");
+    let field = |ty: &str| -> String { format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > }}") };
+    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, field("String"))), "{built}");
+    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, field("u8"))), "{built}");
     assert_eq!(built.matches("__lithia_holds :").count(), 2, "{built}");
     // Its node's value takes it ahead of the probes that read its kind; only an expansion writes the option.
     let input: proc_macro2::TokenStream =

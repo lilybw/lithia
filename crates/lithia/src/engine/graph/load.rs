@@ -13,13 +13,15 @@ use std::task::Waker;
 use smallvec::SmallVec;
 
 use crate::NodeValue;
+use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::RunId;
 use crate::engine::graph::outputs::AnyValue;
 #[cfg(feature = "test-util")]
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::first_poll::HeldWindows;
-use crate::engine::run::load::LoadTask;
+use crate::engine::run::load::{LoadTask, UnstartedLoad};
 use crate::engine::sync::{Mutex, MutexGuard};
 
 /// A value a node awaits, once it is there; none where it turns out to be no value, as `()` is for a node that emits.
@@ -34,6 +36,9 @@ pub(crate) fn once_there<T: NodeValue>(future: impl Future<Output = T> + Send + 
 pub(crate) struct Load {
     /// The output it is for, by its index; none for the node's own value.
     pub(crate) output: Option<u32>,
+    /// The output whose load a body gave, whose code handed this one over, itself or through others; where a body gave this
+    /// one, the output it is for.
+    pub(crate) given_through: Option<u32>,
     waker: Mutex<Option<Waker>>,
     /// The scope it was made in, and what holds nodes of it from when the load is dropped until its last reference goes,
     /// which its task holds beside its future; `lithia::testing::live_nodes` alone reads it.
@@ -42,9 +47,20 @@ pub(crate) struct Load {
 }
 
 impl Load {
+    /// One for `output` that a body gives, or that `load` brings.
     pub(crate) fn new(output: Option<u32>) -> Arc<Load> {
+        Load::given_through(output, output)
+    }
+
+    /// One for `output` that the code of `by` hands over.
+    pub(crate) fn handed_over_by(by: &Load, output: Option<u32>) -> Arc<Load> {
+        Load::given_through(output, by.given_through)
+    }
+
+    fn given_through(output: Option<u32>, given_through: Option<u32>) -> Arc<Load> {
         Arc::new(Load {
             output,
+            given_through,
             waker: Mutex::new(None),
             #[cfg(feature = "test-util")]
             stopped: (crate::engine::context::current_scope(), Mutex::new(None)),
@@ -77,8 +93,11 @@ impl Load {
 /// Who brought a load, which decides what drops it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadOwner {
-    /// A run of the node's body, which emitted it.
+    /// A run of the node's body, which emitted it, or whose block gave it again.
     Run(RunId),
+    /// A run of the node's body, but its latest block gave it no more: what its code emits elsewhere is that of an earlier
+    /// run (spec §4.7).
+    BlockBefore,
     /// Whoever called `load`.
     Outside,
 }
@@ -145,6 +164,11 @@ impl AwaitedLoads {
         Box::new(AwaitedLoads { under_way, protected: false, waiting: None, held: HeldWindows::default() })
     }
 
+    /// `load`, which a node that awaits nothing any more was handed: dropped as it comes.
+    pub(crate) fn refused(load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+        DroppedLoads::of(Some(AwaitedLoads::of(AwaitedLoad { load, owner, task: None, first_poll_due: true })))
+    }
+
     /// `load`, the latest write to the node, takes its place in `slot`, whose windows then wait for it; the loads it
     /// drops.
     pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
@@ -154,10 +178,8 @@ impl AwaitedLoads {
             *slot = Some(AwaitedLoads::of(next));
             return dropped;
         };
-        let of_a_rerun: bool = matches!(
-            (awaited.owner_under_way(), owner),
-            (LoadOwner::Run(earlier), LoadOwner::Run(run)) if earlier != run
-        );
+        let under_way: LoadOwner = awaited.owner_under_way();
+        let of_a_rerun: bool = owner != under_way && owner != LoadOwner::Outside && under_way != LoadOwner::Outside;
         if of_a_rerun && awaited.protected {
             // Of the runs that came meanwhile, the last one's load alone waits.
             dropped.loads.extend(awaited.waiting.replace(next));
@@ -179,7 +201,7 @@ impl AwaitedLoads {
         let owner: LoadOwner = awaited.under_way[at].owner;
         let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
         awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
-        Some(DroppedLoads { loads, held: HeldWindows::default() })
+        Some(DroppedLoads { loads, ..DroppedLoads::default() })
     }
 
     /// Where `load` stands among those under way.
@@ -241,6 +263,59 @@ impl AwaitedLoads {
         self.waiting.as_ref().map_or_else(|| self.owner_under_way(), |waiting: &AwaitedLoad| waiting.owner)
     }
 
+    /// Whether what `slot` holds, if anything, came from the body that feeds the node.
+    pub(crate) fn are_of_the_body(slot: &AwaitedLoadsSlot) -> bool {
+        slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
+    }
+
+    /// A newer block, of the current run `run`, gave the outputs `given_again` what it gave them last, so those loads are its
+    /// own; returns the latest write that `slot` holds, if a body brought it and it is not among them (spec §4.7).
+    pub(crate) fn block_came(
+        slot: &mut AwaitedLoadsSlot,
+        run: RunId,
+        given_again: &[Option<u32>],
+    ) -> Option<Arc<Load>> {
+        if !AwaitedLoads::are_of_the_body(slot) {
+            return None;
+        }
+        let awaited: &mut AwaitedLoads = slot.as_deref_mut()?;
+        let goes_on: bool = awaited.goes_on(run, given_again);
+        awaited.count_as_brought_by(run, goes_on);
+        (!goes_on).then(|| awaited.the_latest().load.clone())
+    }
+
+    /// Has the loads that `run` brought count as brought by `next`, its node's run from now on.
+    pub(crate) fn go_on_for(&mut self, run: RunId, next: RunId) {
+        for held in self.under_way.iter_mut().chain(&mut self.waiting) {
+            if held.owner == LoadOwner::Run(run) {
+                held.owner = LoadOwner::Run(next);
+            }
+        }
+    }
+
+    /// The latest write of a body or of `load`; what its code handed over goes with it.
+    fn the_latest(&self) -> &AwaitedLoad {
+        self.waiting.as_ref().or(self.under_way.first()).expect("never empty")
+    }
+
+    /// Whether the latest write goes on past a newer block, which gave the outputs `given_again` what it gave them last: it
+    /// was given again itself, or its run is the current one, `run`, and that of the load whose code handed it over was.
+    fn goes_on(&self, run: RunId, given_again: &[Option<u32>]) -> bool {
+        let latest: &AwaitedLoad = self.the_latest();
+        let Load { output, given_through, .. }: &Load = &latest.load;
+        given_again.contains(output) && output == given_through
+            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through)
+    }
+
+    /// Has the latest write, a body's, count as brought by `run` from now on where it `goes_on`, or else as by the block
+    /// before, as any load does that it left waiting (spec §4.7).
+    fn count_as_brought_by(&mut self, run: RunId, goes_on: bool) {
+        let latest: LoadOwner = if goes_on { LoadOwner::Run(run) } else { LoadOwner::BlockBefore };
+        let overtaken: LoadOwner = if self.waiting.is_some() { LoadOwner::BlockBefore } else { latest };
+        self.under_way.iter_mut().for_each(|held: &mut AwaitedLoad| held.owner = overtaken);
+        self.waiting.iter_mut().for_each(|held: &mut AwaitedLoad| held.owner = latest);
+    }
+
     /// Takes in the task of a load handed over: `slot` keeps it while the load waits.
     pub(crate) fn takes_in(slot: &mut AwaitedLoadsSlot, task: Box<LoadTask>) -> TaskTakenIn {
         let Some(awaited) = slot else { return TaskTakenIn::Dropped(task) };
@@ -292,10 +367,19 @@ impl AwaitedLoads {
 #[derive(Default)]
 pub(crate) struct DroppedLoads {
     loads: Vec<AwaitedLoad>,
+    /// The one of its node's own value that a block was yet to hand over, where a later write took it out of that.
+    unstarted: Option<Box<UnstartedLoad>>,
     held: HeldWindows,
 }
 
 impl DroppedLoads {
+    /// These, and what `block`, held in place, was yet to hand its node's own value, which was written now (spec §3.6).
+    pub(crate) fn with_the_unstarted_of(self, block: Option<&mut dyn BlockHeldInPlace>) -> DroppedLoads {
+        let unstarted: Option<UnstartedLoad> =
+            block.and_then(|block: &mut dyn BlockHeldInPlace| block.take_its_own_load());
+        DroppedLoads { unstarted: unstarted.map(Box::new), ..self }
+    }
+
     /// Those of `slot`, if it held any.
     pub(crate) fn of(slot: Option<Box<AwaitedLoads>>) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
@@ -318,7 +402,7 @@ impl DroppedLoads {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.loads.is_empty() && self.held.is_empty()
+        self.loads.is_empty() && self.unstarted.is_none() && self.held.is_empty()
     }
 
     /// Takes the windows out, for a step that brings nothing in the loads' place.
@@ -337,6 +421,10 @@ impl DroppedLoads {
     pub(crate) fn wake(self) {
         for AwaitedLoad { load, .. } in self.loads {
             load.wake();
+        }
+        if let Some(unstarted) = self.unstarted {
+            // In the runtime of whoever took its place.
+            drops::drop_later(unstarted, None);
         }
         batch::record_held_windows(self.held);
     }
@@ -386,6 +474,40 @@ mod tests {
             assert_eq!(held(&slot, &loads), (vec![left.0], left.1), "{owners:?}");
             assert_eq!(dropped + 1 + usize::from(left.1.is_some()), owners.len(), "each load is held or dropped");
             assert_eq!(slot.expect("a load was placed").protected, protected, "{owners:?}");
+        }
+    }
+
+    #[test]
+    fn a_newer_block_takes_over_the_loads_it_gives_again_and_leaves_the_others_to_the_one_before() {
+        let run = |id: u64| -> LoadOwner { LoadOwner::Run(RunId::from_bits(id)) };
+        let given: Arc<Load> = Load::new(Some(0));
+        // One for the output whose load the newest block gives again, or gives no more, and one that the code of the load of
+        // output 1 handed over there: `owners` before, by whom it counts as brought after, and whether it goes on.
+        for (load, owner, given_again, after, goes_on) in [
+            (given.clone(), run(2), &[Some(0)][..], run(2), true),
+            (given.clone(), run(1), &[Some(0)], run(2), true),
+            (given.clone(), LoadOwner::BlockBefore, &[Some(0)], run(2), true),
+            (given.clone(), run(2), &[Some(1)], LoadOwner::BlockBefore, false),
+            (Load::handed_over_by(&Load::new(Some(1)), Some(0)), run(2), &[Some(1)], run(2), true),
+            (Load::handed_over_by(&Load::new(Some(1)), Some(0)), run(2), &[Some(0)], LoadOwner::BlockBefore, false),
+            // That load was given no more by a block in between.
+            (
+                Load::handed_over_by(&Load::new(Some(1)), Some(0)),
+                LoadOwner::BlockBefore,
+                &[Some(1)],
+                LoadOwner::BlockBefore,
+                false,
+            ),
+            // One from outside is no block's.
+            (given, LoadOwner::Outside, &[Some(0)], LoadOwner::Outside, true),
+        ] {
+            let mut slot: AwaitedLoadsSlot = None;
+            let _: DroppedLoads = AwaitedLoads::place(&mut slot, load.clone(), owner);
+            let given_no_more: Option<Arc<Load>> =
+                AwaitedLoads::block_came(&mut slot, RunId::from_bits(2), given_again);
+            let case: String = format!("{owner:?}, {given_again:?}");
+            assert_eq!(given_no_more.is_none(), goes_on, "{case}");
+            assert_eq!(slot.expect("a load was placed").owner_of_the_latest(), after, "{case}");
         }
     }
 

@@ -63,7 +63,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 180, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 182, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -98,7 +98,7 @@ scope's live count.
 
 A fault-injection (FI) test injects one known error into the code and names a test that must then fail: the
 FI test is caught if that test fails, and missed if it still passes. `.github/scripts/fault_injection.py`
-keeps each as code (an id, what it breaks, the text it replaces and the test), 259 of them for the engine,
+keeps each as code (an id, what it breaks, the text it replaces and the test), 224 of them for the engine,
 and `tla_fault_injection.py` keeps 245 for the TLA+ specs, each caught by a model (above).
 
 - Scope: the core of the engine only, `crates/lithia/src/engine` and the TLA+ specs of scheduling and

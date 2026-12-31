@@ -9,8 +9,8 @@ use std::marker::PhantomData;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::api::handle::{
-    DerivedHandle, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceHandle, Writable, load_at,
-    sealed, set_at, try_load_at, try_set_at,
+    DerivedHandle, Dispose, HeldStamp, Identified, Metadata, NodeHandle, Readable, Reflow, SourceHandle, Writable,
+    load_at, sealed, set_at, try_load_at, try_set_at,
 };
 use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::ids::NodeId;
@@ -120,6 +120,10 @@ impl<H: PlainHostHandle> Readable for PlainNode<H> {
 impl<H: PlainHostHandle> Identified for PlainNode<H> {
     fn __lithia_node_id(&self) -> NodeId {
         self.place.id()
+    }
+
+    fn __lithia_held_stamp(&self) -> HeldStamp {
+        self.place.handle().held_stamp()
     }
 }
 

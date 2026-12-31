@@ -685,6 +685,38 @@ fn a_load_gives_the_own_value_as_the_next_run_starts() {
     });
 }
 
+/// The code of an output's load gives the node its own value as the next run starts, which has yet to give it one: the
+/// node is `Pending` for that run, whether the value came before it or no more (spec §3.4, §8).
+#[test]
+fn a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, host) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(async |n| (a: u32) {
+                if *n.get() == 1 {
+                    emit { a: async move {
+                        SuspendOnce(false).await;
+                        emit { node: 10 };
+                        7
+                    } };
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, { init: 0 });
+            (n, host)
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let gives: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(2));
+        let _: bool = model::run_one();
+        gives.join().unwrap();
+        while model::run_one() {}
+        assert_eq!(*host.node.state().get(), State::Pending);
+        assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready), "its own output's load goes on");
+    });
+}
+
 /// The code of an output's load gives the node its own value as a parent fails the node: the value lands, the node stays
 /// failed, and the load goes on for its output (spec §3.6, §9.2).
 #[test]

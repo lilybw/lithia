@@ -6,7 +6,8 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
+use fields::expand_fields;
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host, refuse_untyped};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -15,7 +16,7 @@ use lithia_parsing::site::{Mismatch, Naming};
 use lithia_parsing::syntax::{await_in_own_code, leaves, regrouped, ungroup_all};
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
+use quote::quote;
 use source::{expand_async_source, expand_source};
 use std::collections::HashSet;
 use syn::visit_mut::VisitMut;
@@ -28,6 +29,7 @@ mod creation;
 mod derived;
 mod emitted_pieces;
 mod emitting;
+mod fields;
 mod hosted;
 mod keyed;
 mod options;
@@ -54,7 +56,6 @@ pub(crate) type EcosystemAttributesFn = fn() -> TokenStream;
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one, and
 /// `ecosystem` the attributes of a struct of its own.
 pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttributesFn) -> syn::Result<TokenStream> {
-    let lithia: TokenStream = crate::krate::lithia();
     // A block that emits is a body, whose value is what it emits: a source host-node's, without outputs (spec §3.6).
     let form: Form<'_> = match input.form()? {
         Form::Source(value) => {
@@ -79,13 +80,9 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     };
     let target: &SubGraphTarget = &target;
     let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+    let emits: Option<EmitScan> = outputs.is_some().then(|| emits_of(&form));
     let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
-    // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
-    let init: TokenStream = match &resolved.init {
-        Some(init) => init.to_token_stream(),
-        None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
-    };
     let key: Option<&KeyArg> = resolved.key.as_ref();
     let expansion: TokenStream = match (form, key) {
         (Form::Source(value), key) => {
@@ -95,25 +92,34 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
-        (Form::Fields(_), Some(key)) => {
-            return Err(syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node of fields"));
-        }
         (Form::SourceHost(outputs, block), key) => {
             let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
             expand_source_host(outputs, block, &site, own, &chains, key, target)?
         }
-        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
-        (Form::AsyncSource(block), key) => {
-            let holds: Option<&Expr> = resolved.holds.as_ref();
-            expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
-        }
+        (Form::Fields(fields), key) => expand_fields(fields, &site, &chains, key, target)?,
+        (Form::AsyncSource(block), _) => expand_async_source(block, &site, &resolved, &chains, outputs, target)?,
         (Form::Derived(closure), key) => {
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());
-            let holds: Option<&Expr> = resolved.holds.as_ref();
+            let (init, holds): (TokenStream, Option<&Expr>) = (resolved.init_or_default(), resolved.holds.as_ref());
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
+    // Last, as an emit to a name that is no output says more of an output that nothing emits.
+    if let Some((outputs, emits)) = outputs.zip(emits) {
+        refuse_untyped(outputs, &emits)?;
+    }
     Ok(hygienic(expansion))
+}
+
+/// The emits of the body a form with outputs has.
+fn emits_of(form: &Form<'_>) -> EmitScan {
+    match form {
+        Form::SourceHost(_, block) => EmitScan::of_block(block),
+        Form::AsyncSource(block) => EmitScan::of_block(&block.block),
+        Form::Derived(closure) => EmitScan::of(&closure.body),
+        Form::Source(value) => EmitScan::of(value),
+        Form::Fields(_) => EmitScan::default(),
+    }
 }
 
 /// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
@@ -126,7 +132,7 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
             }
             match ungroup_all(value) {
                 Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
-                _ => syn::parse_quote!({ #value }),
+                _ => block_ending_in(value),
             }
         }
         Form::SourceHost(_, block) => (*block).clone(),
@@ -135,6 +141,11 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
     // What a macro call holds is the macro's, so its name or an `.await` in it makes no block async (spec §4.6).
     let Some(at) = await_in_own_code(&block) else { return Ok(None) };
     Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
+}
+
+/// A block of one expression, put in as it is: as tokens, a statement would end at the braces of `match n { … } + 2`.
+fn block_ending_in(value: &Expr) -> syn::Block {
+    syn::Block { brace_token: syn::token::Brace::default(), stmts: vec![syn::Stmt::Expr(value.clone(), None)] }
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
@@ -208,12 +219,12 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<L
     match body {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => bind_run(&mut block.block.stmts),
         body => {
-            let mut block: syn::Block = syn::parse_quote!({ #body });
+            let mut block: syn::Block = block_ending_in(body);
             bind_run(&mut block.stmts);
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(LoweredEmits { any: true, node: scan.node, awaits })
+    Ok(LoweredEmits { any: true, node: scan.node(), awaits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

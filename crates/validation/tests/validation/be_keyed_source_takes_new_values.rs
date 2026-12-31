@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BE: a keyed source node takes the list's value when it differs, and keeps its watchers (spec §10.1).
+//! Case BE: a keyed source node takes the list's value when the list gives another, keeps what was written from elsewhere
+//! until then, and keeps its watchers (spec §10.1).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,11 +42,15 @@ async fn case_be_keyed_source_nodes_take_new_values() {
     assert_eq!(*first.get(), "A");
     assert_eq!(seen.load(Ordering::SeqCst), 2);
 
-    // A write from elsewhere is replaced by the list's value at the creator's next run.
+    // A write from elsewhere stays while the list gives the same value, and goes as it gives another.
     first.set("x".to_string());
     lithia::flush().await;
     rows.set(vec![row(1, "A")]);
     lithia::flush().await;
-    assert_eq!(*first.get(), "A");
+    assert_eq!(*first.get(), "x");
+    assert_eq!(seen.load(Ordering::SeqCst), 3);
+    rows.set(vec![row(1, "B")]);
+    lithia::flush().await;
+    assert_eq!(*first.get(), "B");
     assert_eq!(seen.load(Ordering::SeqCst), 4);
 }

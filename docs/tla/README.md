@@ -876,7 +876,7 @@ and both fixed with an FI test:
    stopped the block could land between its check of the write count and that step: the write's
    success cleared a `Pending` that the start then set again, and the stopped run's end stabilized
    `Ready` with nothing left to release, for no child. The run now enters `Pending` as it takes its block, under
-   the lock of the block, which a write replaces as it lands. Same loom model, FI test W25.
+   the lock of the block, which a write replaces as it lands. Same loom model.
 
 The model does not represent either: it leaves out `Pending` where it shows, and the stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
 stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two

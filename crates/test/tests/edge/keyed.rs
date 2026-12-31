@@ -1323,18 +1323,20 @@ struct KeyedBlocks {
     awaited: SourceHandle<u32>,
 }
 
-/// What a keyed block that emits captures decides whether it runs again: with equal captures it does not, and the node is
-/// used as it is; with others it does, and the node takes what it emits (spec §4.7, §10.1).
+/// A keyed block that emits runs in each run of its maker; what it captures decides whether a load it emits starts again
+/// (spec §4.7, §10.1).
 #[lithia::test]
-async fn a_keyed_block_that_emits_runs_again_only_where_its_captures_changed() {
+async fn a_keyed_block_that_emits_loads_again_only_where_its_captures_changed() {
     let row: SourceHandle<(u32, u32)> = node!((1, 0));
     let calls: Arc<AtomicU32> = Arc::default();
+    let loads: Arc<AtomicU32> = Arc::default();
     let blocks: DerivedHandle<KeyedBlocks> = node!(
         |row| {
             let captured: u32 = row.get().0;
+            let loads: Arc<AtomicU32> = Arc::clone(loads);
             let there: SourceHandle<u32> = node!({ calls.fetch_add(1, Ordering::SeqCst); emit { node: captured * 10 } }, { key: 1u8 });
             let awaited: SourceHandle<u32> =
-                node!({ calls.fetch_add(1, Ordering::SeqCst); emit { node: async move { captured * 100 } } }, { key: 2u8 });
+                node!({ calls.fetch_add(1, Ordering::SeqCst); emit { node: async move { loads.fetch_add(1, Ordering::SeqCst); captured * 100 } } }, { key: 2u8 });
             KeyedBlocks { there, awaited }
         },
         { init: KeyedBlocks { there: node!(0), awaited: node!(0) }, no_equals }
@@ -1342,18 +1344,22 @@ async fn a_keyed_block_that_emits_runs_again_only_where_its_captures_changed() {
     lithia::testing::settled(&blocks).await;
     let KeyedBlocks { there, awaited }: KeyedBlocks = (*blocks.get()).clone();
     lithia::testing::settled(&awaited).await;
-    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (10, 100, 2));
+    assert_eq!((*there.get(), *awaited.get(), count(&calls), count(&loads)), (10, 100, 2, 1));
     let live: usize = lithia::testing::live_nodes().await;
     row.set((1, 1));
     lithia::testing::settled(&blocks).await;
-    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (10, 100, 2), "reclaimed as they are");
+    assert_eq!((*there.get(), *awaited.get(), count(&calls), count(&loads)), (10, 100, 4, 1), "nothing loads again");
     row.set((2, 1));
     lithia::testing::settled(&blocks).await;
     lithia::testing::settled(&awaited).await;
-    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (20, 200, 4), "the same nodes, refreshed");
+    assert_eq!(
+        (*there.get(), *awaited.get(), count(&calls), count(&loads)),
+        (20, 200, 6, 2),
+        "the same nodes, refreshed"
+    );
     row.set((2, 2));
     lithia::testing::settled(&blocks).await;
-    assert_eq!(count(&calls), 4, "the refresh's captures are the ones compared now");
+    assert_eq!((count(&calls), count(&loads)), (8, 2), "the refresh's captures are the ones compared now");
     assert_eq!(lithia::testing::live_nodes().await, live);
 }
 

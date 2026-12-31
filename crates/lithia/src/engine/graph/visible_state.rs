@@ -210,9 +210,14 @@ impl VisibleState {
         self.begin_run();
     }
 
-    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
+    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops, `load` itself where the node
+    /// was disposed of, which awaits nothing (spec §3.6, §10.5).
     pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        // Beside a disposal, which takes this lock once the node is a ghost, to drop what it awaits.
+        if self.is_ghost() {
+            return AwaitedLoads::refused(load, owner);
+        }
         self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);
         AwaitedLoads::place(&mut awaited, load, owner)
     }
@@ -240,6 +245,31 @@ impl VisibleState {
     /// Whether what `load` gives lands, and `owner` brought it.
     pub(crate) fn awaits_from(&self, load: &Arc<Load>, owner: LoadOwner) -> bool {
         self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way_for(load, owner))
+    }
+
+    /// Has the loads that `run` brought the node go on as those of `next`, whose end would drop an earlier run's.
+    pub(crate) fn loads_go_on_for(&self, run: RunId, next: RunId) {
+        if !self.holds_a_load() {
+            return;
+        }
+        if let Some(awaited) = self.awaited.lock().as_deref_mut() {
+            awaited.go_on_for(run, next);
+        }
+    }
+
+    /// A newer block gave the outputs `given_again` what it gave them last: those loads count as `run`'s, the others as the
+    /// block's before, the latest ending with it if `ends_with_it`; returns what it drops (spec §4.7).
+    pub(crate) fn block_came(
+        &self,
+        run: RunId,
+        given_again: &[Option<u32>],
+        ends_with_it: impl FnOnce(&Load) -> bool,
+    ) -> DroppedLoads {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        match AwaitedLoads::block_came(&mut awaited, run, given_again) {
+            Some(given_no_more) if ends_with_it(&given_no_more) => self.let_go(&mut awaited),
+            _ => DroppedLoads::default(),
+        }
     }
 
     /// Takes in the task of a load handed over, to start unless the load waits for another or was dropped. A task given
@@ -352,6 +382,12 @@ impl VisibleState {
     pub(crate) fn drop_every_load(&self) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         self.let_go(&mut awaited)
+    }
+
+    /// As `drop_every_load`, of those the node's body brought: one from outside goes on (spec §4.7).
+    pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        if AwaitedLoads::are_of_the_body(&awaited) { self.let_go(&mut awaited) } else { DroppedLoads::default() }
     }
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).

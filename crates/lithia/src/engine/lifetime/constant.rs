@@ -7,7 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
-use crate::engine::graph::parts::{Edge, InputEdges, KeyAndCapturedInputs};
+use crate::engine::graph::parts::{Edge, InputEdges};
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
@@ -45,8 +45,8 @@ pub(super) fn settle_if_constant(node: &NodeRef) {
         kept.release(node);
     }
     node.release_code();
-    if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
-        captured.release(node.identity().runtime());
+    if let Some(keyed) = node.keyed() {
+        keyed.let_go_of_kept(node.identity().runtime());
     }
     // The streams of its value end once they gave the last one; its state and error can still be watched.
     let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();

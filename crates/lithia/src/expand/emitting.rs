@@ -2,28 +2,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! How a run ends: with the value its body returns as its last item, or, for a body that emits its node's value
-//! itself, with that or nothing, as the returned type says; and the creation of such bodies' nodes (spec §3.6).
+//! itself, with that or nothing, as the returned type says (spec §3.6).
 
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
-use crate::api::options::{KeyOption, Options};
-use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
-use crate::engine::graph::node::{BodyCode, BoxFut};
-use crate::engine::graph::outputs::OutputCells;
-use crate::engine::graph::parts::{ChromaPart, NamedOutputs, NoOutputs, chroma};
-use crate::expand::capture::Captured;
-use crate::expand::create::{block_of, derived_node, source_node};
-use crate::expand::inferred::AwaitsReturnedFuture;
 use crate::expand::named::Never;
-use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
+use crate::expand::outputs::OutputIndex;
 use crate::expand::traits::InitDefault;
-use crate::{NodeValue, Site};
 
 /// The last item of a run whose body returned an `R`, for a node of value type `K`.
 /// `let last: Option<u32> = EndsWithItem.last_item(3u32);`
@@ -146,148 +134,10 @@ pub trait IsNodesValue<K> {}
 #[diagnostic::do_not_recommend]
 impl<K> IsNodesValue<K> for K {}
 
-impl AwaitsReturnedFuture {
-    /// What the future `body` returns gives, beside the type of its node's own value, `out`.
-    pub fn __lithia_returned<B, F, K>(self, _body: &B, _out: OutputIndex<K>) -> ReturnedValueTarget<F::Output, K>
-    where
-        B: FnOnce() -> F,
-        F: Future,
-    {
-        ReturnedValueTarget::of()
-    }
-
-    /// The derived node of an async body that emits, whose runs end as `end` says.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn __lithia_derived_emitting<K, B, F, E, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        _out: OutputIndex<K>,
-        (body, end): (B, E),
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> F + Send + Sync + 'static,
-        F: Future + Send + 'static,
-        E: LastItem<F::Output, K>,
-        O: FnOnce() -> Vec<OutputDecl>,
-    {
-        // The body runs in the run's first poll, as an async body's code before its first `.await` does (spec §8).
-        let body: Arc<B> = Arc::new(body);
-        let future = move || -> BoxFut<Option<K>> {
-            let body: Arc<B> = Arc::clone(&body);
-            Box::pin(giving_last_item(async move { body().await }, end))
-        };
-        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits: true };
-        let outputs: OutputCells = outputs_of(outputs());
-        derived_emitting::<K, chroma::Async, Key>(
-            site,
-            deps,
-            captured,
-            init,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    }
-}
-
-/// The derived node of a body that emits, a host-node where it has outputs.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    code: BodyCode<K>,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: OutputCells,
-) -> DerivedHandle<K> {
-    if outputs.is_empty() {
-        derived_node::<K, Chroma, NoOutputs, Key>(
-            site,
-            deps,
-            captured,
-            init,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    } else {
-        derived_node::<K, Chroma, NamedOutputs, Key>(
-            site,
-            deps,
-            captured,
-            init,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    }
-}
-
 /// What the async block `block` gives, beside the type of its node's own value, `out`.
 #[doc(hidden)]
 pub fn block_returned<F: Future, K>(_block: &F, _out: OutputIndex<K>) -> ReturnedValueTarget<F::Output, K> {
     ReturnedValueTarget::of()
-}
-
-/// Creates a source node fed by an async block that emits, as a stream's loop does, a
-/// host-node where it has outputs; pending with `init` until its first item (spec §3.6, §8).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn source_async_emitting<K, F, E, O, Key>(
-    site: &'static Site,
-    captured: &Captured,
-    init: K,
-    _out: OutputIndex<K>,
-    (block, end): (F, E),
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    F: Future + Send + 'static,
-    E: LastItem<F::Output, K>,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end));
-    let outputs: OutputCells = outputs_of(outputs());
-    if outputs.is_empty() {
-        source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
-            site,
-            captured,
-            init,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    } else {
-        source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, Key>(
-            site,
-            captured,
-            init,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    }
 }
 
 impl EndsWithItem {
@@ -311,14 +161,11 @@ impl EndsWithAnotherType {
     }
 }
 
-/// `body` ending with the value it gives as its run's last item: what a body that emits nothing of its node's own
-/// value itself is short for (spec §3.6).
-pub(super) fn returned_last<F: Future>(body: F) -> BodyGivingLastItem<F, EndsWithItem, F::Output> {
-    giving_last_item(body, EndsWithItem)
-}
-
 /// `body` ending as `end` says.
-fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(body: F, end: E) -> BodyGivingLastItem<F, E, K> {
+pub(super) fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(
+    body: F,
+    end: E,
+) -> BodyGivingLastItem<F, E, K> {
     BodyGivingLastItem { body, end, item: PhantomData }
 }
 

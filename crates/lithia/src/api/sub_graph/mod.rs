@@ -38,6 +38,8 @@ impl<N, F> TraceableOrigin for SubGraph<N, F> {
 pub trait SubNodes: Clone + Send + Sync + 'static {
     /// Flags each sub-node's handle as one a `move` body takes over (spec §4.2).
     fn __lithia_move_dep(&self, read_only: bool);
+    /// Calls `each` with every node its sub-nodes reach.
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle));
     /// Records each sub-node as one a body reaching it by a field path may write.
     fn __lithia_field(&self);
 }
@@ -233,6 +235,9 @@ impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
 pub trait SubtleIds {
     /// Calls `each` with each subtle's name and id, in the order they are declared.
     fn __lithia_ids(&self, each: &mut dyn FnMut(&'static str, NodeId));
+
+    /// The stamp of the subtle that changed last.
+    fn __lithia_held_stamp(&self) -> crate::api::handle::HeldStamp;
 }
 
 /// Shows the sub-graph's name, its host-node's id and each subtle's, and no value
@@ -284,6 +289,11 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 
     fn __lithia_node(&self) -> NodeHandle {
         self.node.inner.__lithia_node()
+    }
+
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        self.node.inner.__lithia_each_node(each);
+        self.subs.__lithia_each_node(each);
     }
 
     fn __lithia_move_dep(&self, read_only: bool) {
@@ -400,8 +410,11 @@ impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
 // Sealed whatever it holds; each trait's impl above states which sub-graphs have it.
 impl<N, F> crate::api::handle::sealed::Sealed for SubGraph<N, F> {}
 
-impl<N: crate::api::handle::Identified, F> crate::api::handle::Identified for SubGraph<N, F> {
+impl<N: crate::api::handle::Identified, F: SubtleIds> crate::api::handle::Identified for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::engine::graph::ids::NodeId {
         self.node.inner.__lithia_node_id()
+    }
+    fn __lithia_held_stamp(&self) -> crate::api::handle::HeldStamp {
+        self.node.inner.__lithia_held_stamp().max(self.subs.__lithia_held_stamp())
     }
 }

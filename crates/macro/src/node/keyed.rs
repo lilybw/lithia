@@ -3,8 +3,10 @@
 
 //! The `key` option and the change detectors a keyed creation compares (spec §4.7).
 
+use std::collections::HashSet;
+
 use proc_macro2::TokenStream;
-use quote::{ToTokens, format_ident, quote, quote_spanned};
+use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident};
 
@@ -16,18 +18,15 @@ use super::hosted::out_token;
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
 pub(super) enum KeyArg {
     Expr(Expr),
-    Closure { params: Vec<Ident>, body: Expr },
+    Closure {
+        params: Vec<Ident>,
+        body: Expr,
+    },
+    /// The name an outer node of fields bound its key to, shared by all its nodes.
+    Shared(Expr),
 }
 
 impl KeyArg {
-    /// The key's tokens, for an error that points at it.
-    pub(super) fn span_token(&self) -> TokenStream {
-        match self {
-            KeyArg::Expr(expr) => expr.to_token_stream(),
-            KeyArg::Closure { body, .. } => body.to_token_stream(),
-        }
-    }
-
     pub(super) fn parse(value: &Expr) -> syn::Result<KeyArg> {
         let Expr::Closure(closure) = value else {
             return Ok(KeyArg::Expr(value.clone()));
@@ -71,6 +70,10 @@ impl KeyArg {
                 let lithia: TokenStream = crate::krate::lithia_at(expr.span());
                 quote_spanned!(expr.span()=> #lithia::__private::KeyArg::new(#expr))
             }
+            KeyArg::Shared(name) => {
+                let lithia: TokenStream = crate::krate::lithia();
+                quote!(#lithia::__private::KeyArg::new(::std::sync::Arc::clone(&#name)))
+            }
             KeyArg::Closure { params, body } => {
                 let wrap: TokenStream = {
                     let lithia: TokenStream = crate::krate::lithia_at(body.span());
@@ -89,8 +92,10 @@ impl KeyArg {
 }
 
 /// Binds the change detector of one capture, taken by reference before anything is cloned or moved.
-pub(super) fn detector_binding(probe: &Ident, value: TokenStream) -> TokenStream {
+/// A handle counts by the value it holds where the maker's own code uses it, `evaluated`, and by its node otherwise.
+fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
+    let handles: Ident = format_ident!("{}", if evaluated { "ByHeldValue" } else { "ByNode" });
     quote! {
         let #probe = {
             #[allow(unused_imports)]
@@ -98,30 +103,51 @@ pub(super) fn detector_binding(probe: &Ident, value: TokenStream) -> TokenStream
                 MethodResolutionCapture as _, DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _,
                 DetectViaOpaque as _,
             };
-            (&&&&#lithia::__private::DetectTarget((#value).__lithia_capture_ref())).__lithia_probe()
+            (&&&&#lithia::__private::DetectTarget(
+                (#value).__lithia_capture_ref(), #lithia::__private::HandleComparison::#handles,
+            )).__lithia_probe()
         };
     }
 }
 
-/// Binds a change detector for every capture of a keyed body, `self` included, into `__lithia_probes` (spec §4.7).
-pub(super) fn detectors(names: &[Ident], uses_self: bool) -> TokenStream {
+/// Binds what every capture of a keyed node, `self` included, is compared by, as `__lithia_inputs`; `evaluated` are
+/// those whose value its maker's own code uses, where the node has no body (spec §4.7).
+pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let mut bindings: Vec<TokenStream> = Vec::new();
-    let mut refs: Vec<Ident> = Vec::new();
-    for (index, name) in names.iter().enumerate() {
-        let probe: Ident = format_ident!("__lithia_p{}", index);
-        bindings.push(detector_binding(&probe, quote!(#name)));
-        refs.push(probe);
-    }
-    if uses_self {
-        let probe: Ident = format_ident!("__lithia_p_self");
-        bindings.push(detector_binding(&probe, quote!(self)));
-        refs.push(probe);
-    }
-    let count: usize = refs.len();
+    let captured = names.iter().map(|name: &Ident| (quote!(#name), evaluated.contains(&name.to_string())));
+    let own: Option<(TokenStream, bool)> = uses_self.then(|| (quote!(self), evaluated.contains("self")));
+    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = captured
+        .chain(own)
+        .enumerate()
+        .map(|(index, (value, by_value)): (usize, (TokenStream, bool))| {
+            let probe: Ident = format_ident!("__lithia_p{}", index);
+            let binding: TokenStream = detector_binding(&probe, value, by_value);
+            (probe, binding)
+        })
+        .unzip();
     quote! {
         #(#bindings)*
-        let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; #count] = [#(&#refs),*];
+        let __lithia_inputs: #lithia::__private::CapturedComparisonInputs =
+            #lithia::__private::CapturedComparisonInputs::of(&[#(&#refs),*]);
+    }
+}
+
+/// Binds what a keyed source node made by each run of its maker takes: its key, its options, what `detectors` compare
+/// and the node found, before its value is evaluated, which may consume what it captures (spec §4.7).
+pub(super) fn looked_up_first(
+    key: &KeyArg,
+    binding: &TokenStream,
+    detectors: &TokenStream,
+    shapes: &TokenStream,
+) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let (value, lookup): (TokenStream, TokenStream) = (key.value(), key.lookup());
+    quote! {
+        let __lithia_key = #value;
+        #binding
+        #detectors
+        let __lithia_reclaim =
+            #lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_inputs);
     }
 }
 
@@ -144,7 +170,6 @@ pub(super) fn lookup_or_create(
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
             __lithia_reclaim @ (#lithia::__private::KeyedLookupOutcome::ReclaimChanged(_) | #lithia::__private::KeyedLookupOutcome::CreateFresh) => {
-                let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
                 #create
             }
             #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => {

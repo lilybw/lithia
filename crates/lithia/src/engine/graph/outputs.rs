@@ -14,11 +14,12 @@ use crate::api::options::resilience::{self, Resilience};
 use crate::api::options::{Equals, Policies};
 use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{ChangeSender, NodeRef};
 use crate::engine::graph::parts::adopt_into;
 use crate::engine::graph::place::ValueLocation;
-use crate::engine::graph::visible_state::VisibleState;
+use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::sync::Mutex;
 use crate::engine::value_cell::ValueCell;
 use crate::{Ref, Site};
@@ -96,7 +97,7 @@ impl<T: NodeValue> OutputCell<T> {
 
     /// Whether `next` differs from the current value, the output's `init` until something gives it another; where there is
     /// none, it does.
-    fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
+    pub(crate) fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
         let Some(current) = current else { return true };
         // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
         let copy: Option<Equals<T>>;
@@ -176,6 +177,8 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// The body that ran in the call which makes the host-node has ended: the output shows what it emitted, and is
     /// `Pending` where it emitted none or handed a load over (spec §3.7 rule 5).
     fn settle_at_creation(&self);
+    /// What its host-node's maker gives it as the host-node is made: its value, a load, or nothing yet.
+    fn first_given(&self) -> LastGiven;
     /// Wakes the output's change streams.
     fn notify(&self);
     /// What the output shows.
@@ -192,7 +195,7 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// What a keyed creation compares of it (spec §10.1, Keyed nodes).
     fn shape(&self) -> OutputShape;
     /// Hands the output in its place on `node`, which a keyed creation reclaimed, what was brought for a new one: its
-    /// comparator and the value emitted to it, if any, as a write (spec §10.1, Keyed nodes).
+    /// comparator and the value emitted to it, if any (spec §10.1, Keyed nodes).
     fn hand_over_to(&self, node: &NodeRef);
     /// Its outside handles, and whether it blocks its readers (spec §10.2).
     fn lifetime(&self) -> &OutputLifetime;
@@ -268,12 +271,21 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         OutputShape { value_type: TypeId::of::<T>(), resilience: self.resilience, disposed: self.disposed }
     }
 
+    fn first_given(&self) -> LastGiven {
+        let phase: u32 = self.visible_state.phase();
+        match self.value.load() {
+            _ if phase & phase::HOLDS_LOAD != 0 => LastGiven::Load,
+            Some(value) if phase & phase::PENDING == 0 => LastGiven::Value(Arc::new(value)),
+            // Its `init`, or nothing at all.
+            _ => LastGiven::Nothing,
+        }
+    }
+
     fn hand_over_to(&self, node: &NodeRef) {
         let output: Arc<OutputCell<T>> = typed_cell(node.outputs(), self.index);
         output.adopt_comparator(self.take_comparator(), node.identity().runtime());
         if let Some(value) = self.take_value() {
-            // One disposed of meanwhile is left alone, as a node is.
-            let _ = ValueLocation::Output(node.clone(), output).write(false, move |_: &T| value);
+            ValueLocation::Output(node.clone(), output).give(value);
         }
     }
 

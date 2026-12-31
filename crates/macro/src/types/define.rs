@@ -338,15 +338,6 @@ pub(super) fn define(
                  `values()` fills from a sub-graph and the set-only view's `set_values()` writes back."
             ),
         };
-        // The values' view holds no host-node's value, which has no visibility of its own (spec §4.3). The views of
-        // handles hold the host-node as their reserved sub-node `node`, the set-only one's only writing (spec §3.3).
-        let host: TokenStream = match view {
-            ViewKind::Dto => TokenStream::new(),
-            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {
-                #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
-                pub node: #lithia::NodeOf<#view_ident>,
-            },
-        };
         // The values' view holds only `pub` sub-nodes, a nested sub-graph's with all it holds (spec §4.3).
         let public =
             |field: &&Field<'_>| -> bool { view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)) };
@@ -368,6 +359,7 @@ pub(super) fn define(
             .collect();
         let carried: &TokenStream = attributes.on(view);
         if view == ViewKind::Dto {
+            // No host-node's value, which has no visibility of its own (spec §4.3).
             items.extend(quote! {
                 #[doc = #doc]
                 #cfgs
@@ -382,7 +374,7 @@ pub(super) fn define(
         }
         // A view of handles holds its nodes in a hidden struct it derefs to, which only `node!` and lithia fill:
         // its fields are read, never assigned, so no struct literal or assignment parts a sub-node from its host
-        // (spec §4.3).
+        // (spec §4.3). The host-node is its reserved sub-node `node`, the set-only one's only writing (spec §3.3).
         let nodes: Ident = suffixed(&view_ident, NODES_SUFFIX);
         let nodes_doc: String = format!("The nodes `{name}{}` holds, which it derefs to.", view.suffix());
         items.extend(quote! {
@@ -401,7 +393,8 @@ pub(super) fn define(
             #[doc(hidden)]
             #[allow(dead_code, non_camel_case_types)]
             #vis struct #nodes {
-                #host
+                #[doc = "The host-node, the type's reserved sub-node: everything about the node itself."]
+                pub node: #lithia::NodeOf<#view_ident>,
                 #(#view_fields)*
             }
         });

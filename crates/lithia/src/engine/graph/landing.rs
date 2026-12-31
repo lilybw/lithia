@@ -158,7 +158,7 @@ pub(crate) fn replace_block<K: NodeValue>(
 ) {
     let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = block.lock();
     displaced.overtaken_block = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());
-    in_place.take_over_loads_of_outputs(node, &mut displaced.overtaken_block);
+    in_place.take_over_loads(node, &mut displaced.overtaken_block, false);
     succeed(displaced);
     displaced.loads_overtaken_by =
         displaced.dropped_loads.any_of_a_run().then(|| node.scheduling().current_run.load(Ordering::SeqCst));

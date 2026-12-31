@@ -327,9 +327,14 @@ pub fn types_not_found(why: &crate::site::NotFound, shown: &str) -> String {
     }
 }
 
-/// The message for a parameter that is neither a plain identifier nor an output's path, nor a node's state or error.
+/// The message for a parameter that is neither a plain identifier nor a sub-node's path, nor a node's state or error.
 pub const PARAM: &str = "dependencies are named by plain identifiers, outputs' paths, and a node's \
                          `.node.state()` or `.node.error()`, each once";
+
+/// The message for two dependencies the body would know by one `name`, `|a, b as a|`.
+pub fn bound_twice(name: &str) -> String {
+    format!("two dependencies are named `{name}` in the body: give one of them another name with `as`")
+}
 
 /// The message for a dependency on a handle's `node` itself, `|b.node|`.
 pub const NODE_ITSELF: &str = "a handle's `node` is the node itself: depend on the handle for its value, or on \
@@ -347,12 +352,38 @@ pub fn reserved_name(what: &str) -> String {
     format!("lithia reserves `node` for access to a node's state, error and value: rename this {what}")
 }
 
-/// The message for a type on a dependency on an output, `|b.c: T|`.
-pub const TYPED_PATH: &str = "a dependency on an output takes no type; it has the output's";
+/// The message for a type on a path or beside a new name, `|b.c: T|` and `|b as c: T|`.
+pub const TYPED_PATH: &str = "only a plain name takes a type, `|x: T|`: a path and a name given with `as` take none";
 
 /// The message for what follows the node's own type and is neither outputs and a block nor a block.
 pub const HOST_BODY: &str =
     "after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`";
+
+/// The message for options on a dependency, `|x { … }|`.
+pub const DEPENDENCY_OPTIONS: &str = "a dependency takes no options yet; the node's own go in braces after its body";
+
+/// The message for options after a `node!` that is a field's value ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
+pub const OPTIONS_AFTER_NODE: &str = "this node is made by its own `node!`, which takes its options: `node!(…, { … })`";
+
+/// The message for `{ name }` after what may be a value or outputs, read as options of which `name` has no value.
+pub fn option_or_body(name: &str) -> String {
+    format!(
+        "`{{ {name} }}` is read as options here, and `{name}` needs a value: `{{ {name}: … }}`; to make it a body with outputs before it, write `{{ ({name}) }}`"
+    )
+}
+
+/// The message for the output `name` that nothing gives a type, which may have been meant as a value and its options.
+pub fn untyped_output(name: &str) -> String {
+    format!(
+        "`{name}` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit {{ {name}: … }}`, or write its type, `{name}: T`; options after a value are `{{ name: value }}`"
+    )
+}
+
+/// The message for a struct literal of `path` as a field's value, outside parentheses.
+pub fn struct_literal_in_field(path: &syn::Path) -> String {
+    let name: String = crate::syntax::spell(quote::quote!(#path));
+    format!("braces after a field's value hold its options; write a struct literal in parentheses: `({name} {{ … }})`")
+}
 
 /// The message for a struct literal written as a body; `typed` after the node's own type.
 pub fn struct_literal(typed: bool) -> &'static str {

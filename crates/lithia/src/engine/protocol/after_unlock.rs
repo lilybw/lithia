@@ -340,13 +340,12 @@ fn wake_gated(sched: &mut SchedulingState, work: &mut AfterUnlock) {
 mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
-    use crate::api::options::{Options, Policies};
+    use crate::api::options::Policies;
     use crate::api::site::SupportHeldCounter;
     use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::WeakNodeRef;
     use crate::engine::graph::scheduling::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
-    use crate::expand::options::DefaultComparator;
     use std::panic::AssertUnwindSafe;
     use std::sync::atomic::Ordering;
 
@@ -359,7 +358,7 @@ mod tests {
 
     /// A source node, which needs no runtime, whose references the tests count.
     fn source() -> SourceHandle<u32> {
-        crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
+        crate::engine::fixtures::source()
     }
 
     /// A node with a body but no code, whose references the tests count.

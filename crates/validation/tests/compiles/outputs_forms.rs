@@ -22,6 +22,7 @@ async fn main() {
         emit { high: *n.get() / 10 };
     });
     let single = node!(|n| doubled { emit { doubled: *n.get() * 2 } });
+    let started = node!(|n| tens: u32 { init: 7, no_equals } { emit { tens: *n.get() / 10 } });
     let point: DerivedHandle<Point> = node!(|n| (Point { x: *n.get(), y: 0 }));
     let source = node!((a: u32, b) {
         emit { a: 1, b: 2u32 };
@@ -33,6 +34,11 @@ async fn main() {
     let low: DerivedHandle<u32> = node!(|split.low| *split.low.get());
     let renamed: DerivedHandle<u32> = node!(|split.high as tens| *tens.get());
     let moved: DerivedHandle<u32> = node!(move |split.high as tens| *tens.get() * 2);
+    let named: DerivedHandle<u32> = node!(move |n as count| *count.get());
+    let typed: DerivedHandle<u32> = node!(|n: SourceHandle<u32>| *n.get());
+    let form = node!(pos: node!(x: 1u32, y: 2u32), title: "form");
+    let deep: DerivedHandle<u32> = node!(|form.pos.x, form.pos.y as y| form.pos.x.get() + y.get());
+    let _ = (named, typed, deep, started.tens.clone());
     let written: SourceHandle<u32> = source.a.clone();
     written.set(3);
     let _ = (single.doubled.clone(), point, later.x.clone(), fields.area.clone(), low, renamed, moved);

@@ -56,6 +56,9 @@ pub(crate) struct CaptureAnalyzer {
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
     opaque: u32,
+    /// Depth of what the code evaluating the expression leaves alone: async blocks, each run once it is polled, and
+    /// handles it only writes.
+    unevaluated: u32,
 }
 
 /// The uses of one captured name.
@@ -67,6 +70,8 @@ struct Uses {
     written: bool,
     /// Field paths used, each with whether a use of it may write.
     paths: Vec<(FieldPath, bool)>,
+    /// Used by the code that evaluates the expression, other than to write it.
+    evaluated: bool,
 }
 
 /// How a capture's handles are classified for writer edges.
@@ -82,6 +87,9 @@ pub(crate) enum CaptureClass {
 
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
+
+/// Methods that only write a handle; `update` and `modify` hand its value on, which is a read.
+const WRITE_METHODS: &[&str] = &["set", "try_set"];
 
 /// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
 /// write (spec §3.3).
@@ -172,19 +180,24 @@ impl CaptureAnalyzer {
         }
     }
 
+    /// The captured names, `self` included, whose value the code evaluating the expression may use.
+    pub(crate) fn evaluated(&self) -> HashSet<String> {
+        let used_there = self.uses.iter().filter(|(_, uses): &(&String, &Uses)| uses.evaluated);
+        used_there.map(|(name, _): (&String, &Uses)| name.clone()).collect()
+    }
+
     fn capture(&mut self, ident: &Ident) -> Option<&mut Uses> {
         let name: String = ident.to_string();
         if name == "self" {
             self.uses_self = true;
-            return Some(self.uses.entry(name).or_default());
-        }
-        if !is_lowercase(&name) || self.is_bound(&name) {
+        } else if !is_lowercase(&name) || self.is_bound(&name) {
             return None;
-        }
-        if self.seen.insert(name.clone()) {
+        } else if self.seen.insert(name.clone()) {
             self.found.push(ident.clone());
         }
-        Some(self.uses.entry(name).or_default())
+        let uses: &mut Uses = self.uses.entry(name).or_default();
+        uses.evaluated |= self.unevaluated == 0;
+        Some(uses)
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -248,24 +261,21 @@ impl CaptureAnalyzer {
                 let method: String = call.method.to_string();
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
-                if let Expr::Field(field) = ungroup_all(&call.receiver)
-                    && matches!(&field.member, syn::Member::Named(member) if member == "node")
-                {
-                    if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
-                        self.read_expr(&field.base);
-                    } else {
-                        self.expr(&field.base);
+                let (handle, read_methods): (&Expr, &[&str]) = match ungroup_all(&call.receiver) {
+                    Expr::Field(field) if matches!(&field.member, syn::Member::Named(member) if member == "node") => {
+                        (&field.base, NODE_READS)
                     }
-                    for arg in &call.args {
-                        self.expr(arg);
-                    }
-                    return;
-                }
-                let reads: bool = call.args.is_empty() && READ_METHODS.contains(&method.as_str());
-                if reads {
-                    self.read_expr(&call.receiver);
+                    _ => (&call.receiver, READ_METHODS),
+                };
+                if call.args.is_empty() && read_methods.contains(&method.as_str()) {
+                    self.read_expr(handle);
                 } else {
-                    self.expr(&call.receiver);
+                    let only_writes: bool = WRITE_METHODS.contains(&method.as_str())
+                        && (CaptureAnalyzer::bare_name(handle).is_some()
+                            || CaptureAnalyzer::field_path(handle).is_some());
+                    self.unevaluated += u32::from(only_writes);
+                    self.expr(handle);
+                    self.unevaluated -= u32::from(only_writes);
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -284,7 +294,11 @@ impl CaptureAnalyzer {
                 self.pop();
             }
             Expr::Block(block) => self.block(&block.block),
-            Expr::Async(block) => self.block(&block.block),
+            Expr::Async(block) => {
+                self.unevaluated += 1;
+                self.block(&block.block);
+                self.unevaluated -= 1;
+            }
             Expr::Unsafe(block) => self.block(&block.block),
             Expr::Const(block) => self.block(&block.block),
             Expr::TryBlock(block) => self.block(&block.block),
@@ -749,11 +763,23 @@ fn push_name(out: &mut Vec<String>, name: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
     use quote::{ToTokens, quote};
     use syn::Expr;
 
     use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
+
+    #[test]
+    fn what_an_async_block_uses_and_what_is_only_written_is_not_evaluated() {
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        let block: &str = "{ a.get(); n.set(1); s.n.node.set(f); load(async move { b.get(); a.get(); self.c.get() }) }";
+        captures.expr(&syn::parse_str(block).unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned()]));
+        captures.expr(&syn::parse_str("self.c.get()").unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned(), "self".to_owned()]));
+    }
 
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
