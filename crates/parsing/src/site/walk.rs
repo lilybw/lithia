@@ -14,10 +14,10 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, Attribute, BinOp, Block, Expr, ExprAsync, ExprClosure, ExprForLoop, ExprIf, ExprReturn, ExprWhile, FnArg,
-    GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod,
-    ItemStatic, ItemTrait, Macro, MacroDelimiter, Meta, Pat, ReturnType, Signature, Stmt, StmtMacro, Token,
-    TraitItemConst, TraitItemFn, Type,
+    Arm, Attribute, BinOp, Block, Expr, ExprClosure, ExprForLoop, ExprIf, ExprReturn, ExprWhile, FnArg, GenericParam,
+    Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic,
+    ItemTrait, Macro, MacroDelimiter, Meta, Pat, ReturnType, Signature, Stmt, StmtMacro, Token, TraitItemConst,
+    TraitItemFn, Type,
 };
 
 use super::bindings::{self, BindingInit, Bound, BoundBy, BoundNodeForm, Region, Scopes, end, start as position};
@@ -27,7 +27,7 @@ use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, N
 use crate::hosted::HostForm;
 use crate::input::NodeInput;
 use crate::macros::{TokenPath, is_node_macro, lithia_macro, path_at};
-use crate::syntax::{imported_names, pattern_names, spell, ungroup_all};
+use crate::syntax::{OwnExpressions, imported_names, pattern_names, spell, ungroup_all};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
 // `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
@@ -224,25 +224,6 @@ fn block_tails(block: &Block) -> Vec<Position> {
         }
         _ => Vec::new(),
     }
-}
-
-/// Finds where each `node!` call starts that a function's `return`s may return, past the closures, async blocks
-/// and items in its body, whose `return`s are their own.
-struct Returns(Vec<Position>);
-
-impl<'ast> Visit<'ast> for Returns {
-    fn visit_expr_return(&mut self, expr: &'ast ExprReturn) {
-        if let Some(value) = &expr.expr {
-            self.0.extend(tails(value));
-        }
-        visit::visit_expr_return(self, expr);
-    }
-
-    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
-
-    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
-
-    fn visit_item(&mut self, _: &'ast Item) {}
 }
 
 /// The `node!` calls a `macro_rules!` body writes under a `let` that names a type, `let p: Pos = node!(…)` or
@@ -448,9 +429,12 @@ impl Walker {
         let mut positions: Vec<Position> = Vec::new();
         if named.is_some() {
             positions = block_tails(body);
-            let mut returns: Returns = Returns(Vec::new());
-            returns.visit_block(body);
-            positions.extend(returns.0);
+            OwnExpressions(&mut |expr: &Expr| {
+                if let Expr::Return(ExprReturn { expr: Some(value), .. }) = expr {
+                    positions.extend(tails(value));
+                }
+            })
+            .visit_block(body);
         }
         let pending: bool = !positions.is_empty();
         if pending {

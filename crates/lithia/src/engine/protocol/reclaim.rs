@@ -98,7 +98,7 @@ pub(crate) fn reclaim(
                 let Some(taken) = creations.holdover.take(hash, node.identity().id) else {
                     continue;
                 };
-                creations.keyed_nodes.insert(taken.clone());
+                creations.keyed_nodes.insert(hash, taken.clone());
                 Some(taken)
             }
         };

@@ -12,7 +12,7 @@ use syn::{Expr, ExprAsync, Ident};
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{HIDDEN_OPTIONS, NodeInput, OptionArg};
-use lithia_parsing::syntax::{YieldScan, body_stmts, never_completes, refuse_yield, ungroup_all, unparen_one};
+use lithia_parsing::syntax::{OwnExpressions, body_stmts, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{
@@ -41,7 +41,7 @@ pub(super) fn expand_async_source(
     let holds: Option<&Expr> = resolved.holds.as_ref();
     let init: TokenStream = resolved.init_or_default();
     let options: &TokenStream = &chains.creation;
-    refuse_yield(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
+    refuse_yield(|scan: &mut OwnExpressions<'_>| scan.visit_block(&block.block))?;
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));

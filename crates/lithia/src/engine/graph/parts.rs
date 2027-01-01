@@ -314,12 +314,11 @@ pub(super) fn adopt_into<K: NodeValue>(
     }
 }
 
-/// What a run takes of its node as it starts: its id, its code, the comparator its items are compared by, and the
-/// propagation windows whose writes by its node's lineage it leaves alone (spec §7.4).
+/// What a run takes of its node as it starts: its id, its code, and the propagation windows whose writes by its node's
+/// lineage it leaves alone (spec §7.4).
 pub(crate) struct StartedRun<K: NodeValue> {
     pub(crate) id: RunId,
     pub(crate) code: StartedCode<K>,
-    pub(crate) equals: Option<Equals<K>>,
     pub(crate) left_alone: PropagationWindows,
 }
 
@@ -348,7 +347,7 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
         // Before `Pending`: a load of the run before that lands after it leaves the wait, which is this run's.
         let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
         node.body_begins();
-        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
+        Some(StartedRun { id, code, left_alone: Vec::new() })
     }
 
     #[inline]

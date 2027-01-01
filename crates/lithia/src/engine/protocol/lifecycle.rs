@@ -1077,7 +1077,8 @@ mod tests {
                     });
                 }
             }
-            let control: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(&node), None, scope.clone()));
+            let control: Arc<RunControl> =
+                Arc::new(RunControl::new(Arc::downgrade(&node), ids::next_node_id(), scope.clone()));
             let mut work: AfterUnlock = AfterUnlock::default();
             let closes: PropagationWindowTokens =
                 start_run(&node, &control, &mut || unreachable!("a failing node's body started"), &mut work);
@@ -1093,7 +1094,8 @@ mod tests {
     /// returned too.
     fn slot_of(node: &NodeRef, id: RunId, served: &[(bool, u32)]) -> (RunSlot, Arc<RunControl>) {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
-        let control: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone()));
+        let control: Arc<RunControl> =
+            Arc::new(RunControl::new(Arc::downgrade(node), ids::next_node_id(), scope.clone()));
         let mut list: ServedList = ServedList::new();
         for &(released, tokens) in served {
             // An unreleased obligation holds a token.

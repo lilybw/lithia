@@ -14,6 +14,7 @@ use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
+use syn::visit::Visit;
 use syn::{Block, Expr, Pat, Path, Stmt, Token};
 
 thread_local! {
@@ -268,6 +269,18 @@ impl MacroArguments {
             return Some(repeat);
         }
         statements()
+    }
+
+    /// Has `visitor` visit each expression or statement.
+    pub(crate) fn visit<'ast>(&'ast self, visitor: &mut impl Visit<'ast>) {
+        match self {
+            MacroArguments::Expressions(args) => args.iter().for_each(|arg: &Expr| visitor.visit_expr(arg)),
+            MacroArguments::Repeat(value, _, count) => {
+                visitor.visit_expr(value);
+                visitor.visit_expr(count);
+            }
+            MacroArguments::Statements(stmts) => stmts.iter().for_each(|stmt: &Stmt| visitor.visit_stmt(stmt)),
+        }
     }
 }
 

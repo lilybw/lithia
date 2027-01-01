@@ -10,7 +10,7 @@ use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use syn::buffer::Cursor;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
-use syn::visit::Visit;
+use syn::visit::{self, Visit};
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
 use lithia_parsing::input::NodeInput;
@@ -321,15 +321,11 @@ impl CaptureAnalyzer {
                 self.expr(&closure.body);
                 self.pop();
             }
-            Expr::Block(block) => self.block(&block.block),
             Expr::Async(block) => {
                 self.unevaluated += 1;
                 self.block(&block.block);
                 self.unevaluated -= 1;
             }
-            Expr::Unsafe(block) => self.block(&block.block),
-            Expr::Const(block) => self.block(&block.block),
-            Expr::TryBlock(block) => self.block(&block.block),
             Expr::Let(binding) => {
                 self.expr(&binding.expr);
                 self.pat(&binding.pat);
@@ -356,7 +352,6 @@ impl CaptureAnalyzer {
                 self.block(&lp.body);
                 self.pop();
             }
-            Expr::Loop(lp) => self.block(&lp.body),
             Expr::Match(matched) => {
                 self.expr(&matched.expr);
                 for arm in &matched.arms {
@@ -367,67 +362,8 @@ impl CaptureAnalyzer {
                 }
             }
             Expr::Macro(mac) => self.mac(&mac.mac, false),
-            Expr::Struct(lit) => {
-                for field in &lit.fields {
-                    self.expr(&field.expr);
-                }
-                if let Some(rest) = &lit.rest {
-                    self.expr(rest);
-                }
-            }
-            Expr::Assign(assign) => {
-                self.expr(&assign.left);
-                self.expr(&assign.right);
-            }
-            Expr::Binary(binary) => {
-                self.expr(&binary.left);
-                self.expr(&binary.right);
-            }
-            Expr::Unary(unary) => self.expr(&unary.expr),
-            Expr::Index(index) => {
-                self.expr(&index.expr);
-                self.expr(&index.index);
-            }
-            Expr::Range(range) => {
-                if let Some(start) = &range.start {
-                    self.expr(start);
-                }
-                if let Some(end) = &range.end {
-                    self.expr(end);
-                }
-            }
-            Expr::Reference(reference) => self.expr(&reference.expr),
-            Expr::RawAddr(raw) => self.expr(&raw.expr),
-            Expr::Paren(paren) => self.expr(&paren.expr),
-            Expr::Group(group) => self.expr(&group.expr),
-            Expr::Tuple(tuple) => {
-                for elem in &tuple.elems {
-                    self.expr(elem);
-                }
-            }
-            Expr::Array(array) => {
-                for elem in &array.elems {
-                    self.expr(elem);
-                }
-            }
-            Expr::Repeat(repeat) => {
-                self.expr(&repeat.expr);
-                self.expr(&repeat.len);
-            }
-            Expr::Return(ret) => {
-                if let Some(value) = &ret.expr {
-                    self.expr(value);
-                }
-            }
-            Expr::Break(brk) => {
-                if let Some(value) = &brk.expr {
-                    self.expr(value);
-                }
-            }
-            Expr::Cast(cast) => self.expr(&cast.expr),
-            Expr::Try(attempt) => self.expr(&attempt.expr),
-            Expr::Await(awaited) => self.expr(&awaited.base),
-            _ => {}
+            // Any other expression evaluates what it holds, in the order written.
+            _ => visit::visit_expr(self, expr),
         }
     }
 
@@ -804,6 +740,20 @@ fn push_name(out: &mut Vec<String>, name: &str) {
     }
 }
 
+impl<'ast> Visit<'ast> for CaptureAnalyzer {
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        self.expr(expr);
+    }
+
+    fn visit_block(&mut self, block: &'ast Block) {
+        self.block(block);
+    }
+
+    // A type or a path captures nothing.
+    fn visit_type(&mut self, _: &'ast syn::Type) {}
+    fn visit_path(&mut self, _: &'ast syn::Path) {}
+}
+
 #[cfg(test)]
 mod tests {
     use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
@@ -858,6 +808,7 @@ mod tests {
         assert_eq!(captured("for i in 1..=*count.get() { log(i); }"), vec!["count"]);
         assert_eq!(captured("match v { Some(x) => x, None => d }"), vec!["v", "d"]);
         assert_eq!(captured("Point { x, y: w }"), vec!["x", "w"]);
+        assert_eq!(captured("stream! { yield (*a.get(), b + 1); }"), vec!["a", "b"]);
     }
 
     #[test]

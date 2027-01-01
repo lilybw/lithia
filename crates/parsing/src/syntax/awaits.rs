@@ -8,6 +8,7 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::visit::Visit;
 use syn::{Expr, ExprAsync, ExprClosure};
 
+use super::yields::OwnExpressions;
 use crate::macros::{MacroArguments, is_node_macro, macro_name, node_call_at};
 
 /// The macros that await by themselves, as tokio's and futures' `select!`, `join!` and `try_join!` do.
@@ -30,14 +31,7 @@ impl AwaitScan {
     /// Reads a macro's arguments as code, as the capture analysis does (spec §4.2), or else token by token.
     fn arguments(&mut self, tokens: TokenStream) {
         match MacroArguments::read(&tokens) {
-            Some(MacroArguments::Expressions(args)) => args.iter().for_each(|arg: &Expr| self.visit_expr(arg)),
-            Some(MacroArguments::Repeat(value, _, count)) => {
-                self.visit_expr(&value);
-                self.visit_expr(&count);
-            }
-            Some(MacroArguments::Statements(stmts)) => {
-                stmts.iter().for_each(|stmt: &syn::Stmt| self.visit_stmt(stmt));
-            }
+            Some(arguments) => arguments.visit(self),
             None => self.first = self.first.or_else(|| await_in(tokens)),
         }
     }
@@ -70,25 +64,6 @@ impl<'ast> Visit<'ast> for AwaitScan {
         }
         self.arguments(mac.tokens.clone());
     }
-}
-
-/// Finds the first `.await` the code itself writes, outside its closures, async blocks and items.
-#[derive(Default)]
-struct OwnCodeAwaitScan {
-    first: Option<Span>,
-}
-
-/// A macro call's arguments are not visited: only the macro reads them.
-impl<'ast> Visit<'ast> for OwnCodeAwaitScan {
-    fn visit_expr_await(&mut self, node: &'ast syn::ExprAwait) {
-        self.first = self.first.or(Some(node.await_token.span));
-    }
-
-    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
-
-    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
-
-    fn visit_item(&mut self, _: &'ast syn::Item) {}
 }
 
 /// The first `.await` in tokens no parser reads, outside the `node!` calls and async blocks in them.
@@ -144,9 +119,14 @@ pub fn awaits(body: &Expr) -> Option<Span> {
 /// Where a block's own code first awaits, outside closures, async blocks, items and macro calls, or `None`.
 /// Unlike [`awaits`], it guesses nothing ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn await_in_own_code(block: &syn::Block) -> Option<Span> {
-    let mut scan: OwnCodeAwaitScan = OwnCodeAwaitScan::default();
-    scan.visit_block(block);
-    scan.first
+    let mut first: Option<Span> = None;
+    OwnExpressions(&mut |expr: &Expr| {
+        if let Expr::Await(found) = expr {
+            first = first.or(Some(found.await_token.span));
+        }
+    })
+    .visit_block(block);
+    first
 }
 
 #[cfg(test)]

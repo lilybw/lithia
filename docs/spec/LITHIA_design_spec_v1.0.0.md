@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-31 · Lily
+2027-01-01 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
@@ -18,7 +18,7 @@ lithia is a thread-safe, fine-grained reactive engine for Rust on tokio. It brin
 - All reactivity is explicit: a dependency is named, listed as a closure parameter.
 - Cycles are allowed, and every cycle lithia can attribute terminates. Consistency is an eventuality and the graph may never settle.
 - Async only: every node is a stream of values, and a synchronous body is one that resolves at once. A pending node never blocks the graph, and values are eventually consistent.
-- Lifetime without declarations: reference counting, plus run generations and support, so a node with a body lives while something outside lithia can still make it run; no owner hierarchy (10).
+- Lifetime without declarations: a node is culled unless it has potential to change; no owner hierarchy (10).
 - Effortless captures: bodies use outer values without manual clones.
 
 ### Design philosophy
@@ -1415,10 +1415,10 @@ With a comparator, most write cycles converge on their own; the writer-only cut 
 Six rules sum up how lithia runs. The rest of this section builds on them, and says which rule each part serves.
 
 1. Every node is a stream of items; its value is its latest item.
-2. Every write (`set`, `update`, `modify`, `emit`) is framed: before anything runs in it, its frame marks out its propagation window, the part of the graph the change can reach. Writes in one batch share a window.
+2. Every write (`set`, `update`, `modify`, `emit`) has a propagation window, the part of the graph the change can reach, and nothing in it runs on half of the change. Writes in one batch share a window.
 3. A node runs at most once per propagation window it is framed in, and only once every parent framed in that window has settled.
 4. An item equal to the node's latest item does not propagate.\*
-5. A node's newer run supersedes its run still in flight; the older run's items are discarded.
+5. A node's newer run supersedes its run still in flight, which publishes nothing more; what it published stands.
 6. Within a propagation window, a node that has already written on a chain settles unchanged rather than running again, so a write cycle ends where it began.
 
 \* What counts as equal is the node's options' to set: `equals`, `no_equals` (6.4).
@@ -1664,7 +1664,7 @@ The lookup then compares the creation's change detectors against the node's inpu
 
 A reclaimed node keeps its `NodeId`, subscribers, handles and value: a handle taken before a refresh follows the refreshed node. A comparator cannot be compared, so the node takes the reclaiming creation's `equals`; `init` applies only before a first run, so a reclaimed node keeps its value (Case BN). Reclaiming requires the same parents because a reclaimed node keeps its `NodeId`, and with parents whose ids are smaller than its own, `NodeId` order stays topological (5.1); rewiring to a parent with a larger id would need a dynamic topological order (16). It requires the same edges because each is an entry in the subscribers of the sub-node it reads, which a refresh would have to relink: a dependency moved to another output of one host-node makes a new node.
 
-A derived node's run under way when the node is refreshed finishes with the body and the comparator it started with, as each run takes both together when it starts (11.4 step 1); the rerun the refresh records, or the held-back run that takes its place (Case BR), runs the new ones. An async source block's running block stops instead, and the node shows what it did until the new block decides (8, Case BH). A reclaim that leaves the node as it is still hands it the creation's comparator, which its next run compares with.
+A derived node's run under way when the node is refreshed finishes with the body it started with; the rerun the refresh records, or the held-back run that takes its place (Case BR), runs the new one. An async source block's running block stops instead, and the node shows what it did until the new block decides (8, Case BH). A reclaim that leaves the node as it is still hands it the creation's comparator. Every item is compared with the comparator the node has as it is written, so a run under way compares what it emits and returns from then on with the new one.
 
 Creator order (7.2) applies to keyed nodes too: a keyed child on its creator's parent does not run on the new input until its creator's run has reclaimed it, refreshed if need be, or let go of it. A refreshed node whose held-back run is still due runs its new body in that run, so it runs once (Case BR). An async source block runs once whatever seeds it: one that has started, for the seed an earlier run of the creator left, by the time the creator's run delivers the refresh is not started again, and that propagation window waits for the item of the run under way as for a change the run absorbed (7.2).
 
@@ -1861,7 +1861,7 @@ lithia allocates for every node it creates and frees, so the program's allocator
 - `lithia::testing::settled(&node)`, with the `test-util` feature (3.5), delivers the pending batch, then waits until the node, its descendants, every node their runs created and every node their runs write hold no open entry and no run, queued or in flight (Case U), and while none of them is a cut writer still owed its rerun, which comes once the propagation window it was cut in settles (7.4), or held by a run task that has yet to let go of it (10.1): once it returns, a node a test lets go of is freed at once. It also waits while an unframed write (7.2) may still reach one of those nodes, that is, while the source its chain of single parents begins at holds a wave whose propagation window has not settled. That propagation window keeps a token open from the write's delivery until the last release the write causes has opened its child's entry (11.4, step 6), so `settled` waits for a node the write has yet to reach as if the write had been framed. It checks nodes parents first, in `NodeId` order, so a parent found idle has already delivered everything its children will see, and repeats the check whenever the scheduler signals progress. The subtree follows writes: it holds the nodes a body may write (its write edges), the nodes its runs wrote or reflowed without an edge, which each run notes, and everything downstream of them (Case BW). It may wait forever on an endless run, and is exempt from stability guarantees.
 - `lithia::testing::live_nodes().await`, with the same feature, counts the live nodes created in the caller's scope; a node leaves the count when it is freed or disposed. It first waits until the payload drops raised so far, and the drops they cause, have run, so the count is exact once the scope has settled; call it after `flush`. A `Drop` that blocks on the test itself can stall it.
 - Bodies run on the runtime where their node was created, in the tasks and threads section 11 lists, so a body's `tokio::task::id()` may be another run's. A run whose runtime has shut down marks its node `Failed` with "runtime shut down", whichever task it waited in.
-- Creating a derived node or an async source block with no runtime at all panics, as `tokio::spawn` itself would, so a thread outside tokio enters a runtime first (`Handle::enter`). A plain source node needs no runtime.
+- Creating a derived node or an async source block with no runtime at all panics, as `tokio::spawn` itself would, so a thread outside tokio enters a runtime first (`Handle::enter`). A plain source node needs no runtime, but takes the one it is made in, whatever its value's type, so a thread outside that runtime can `load` it; one made outside every runtime can be loaded only from inside one.
 - The runtime needs timers (`enable_time` or `enable_all`), as `#[lithia::main]` and `#[lithia::test]` make it: without them, the first node culled while at work panics its run (10.1).
 
 ### 11.4 Scheduling protocol

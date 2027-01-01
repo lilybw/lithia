@@ -206,16 +206,8 @@ impl<'ast> Visit<'ast> for LeavingScan {
         if is_node_macro(&call.path) || visit_as_code(call, &mut |expr: &Expr| self.visit_expr(expr)) {
             return;
         }
-        match MacroArguments::read(&call.tokens) {
-            Some(MacroArguments::Expressions(args)) => args.iter().for_each(|arg: &Expr| self.visit_expr(arg)),
-            Some(MacroArguments::Repeat(value, _, count)) => {
-                self.visit_expr(&value);
-                self.visit_expr(&count);
-            }
-            Some(MacroArguments::Statements(stmts)) => {
-                stmts.iter().for_each(|stmt: &syn::Stmt| self.visit_stmt(stmt));
-            }
-            None => {}
+        if let Some(arguments) = MacroArguments::read(&call.tokens) {
+            arguments.visit(self);
         }
     }
 }
