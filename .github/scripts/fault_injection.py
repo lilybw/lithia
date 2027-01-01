@@ -1388,7 +1388,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loads that never start (spec §3.7 rule 5, §9.1)",
         "crates/lithia/src/engine/run/future.rs",
         "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
-        "    let loads: Vec<UnstartedLoad> = if polled.is_err() { Vec::new() } else { loads };\n"
+        "    if polled.is_err() {\n        emits.loads.clear();\n    }\n"
         "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
         "edge", "a_load_that_took_over_goes_on_though_its_superseded_run_panics",
     ),
