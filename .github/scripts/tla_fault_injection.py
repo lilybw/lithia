@@ -631,6 +631,14 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCWaitingRecovers", "RecoveriesLetReflowsWait",
     ),
     SpecFaultInjectionTest(
+        "S108", "A release folds into an entry its window has reopened", "Scheduling.tla",
+        lines(r"           toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}", r"       IN"),
+        lines(r"           toRel == {e \in DOMAIN sv : Mk(e)}", r"       IN"),
+        "MCCutChildBeside", "NoStuckWait",
+        more=((lines(r"                toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}", r"                s2"),
+               lines(r"                toRel == {e \in DOMAIN sv : Mk(e)}", r"                s2")),),
+    ),
+    SpecFaultInjectionTest(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
         r"!.pv = @ \/ Outlasts(en), !.su", r"!.pv = @, !.su",
         "MCRecoverPrevented", "ReflowRan",

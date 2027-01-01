@@ -706,6 +706,7 @@ was named beside the model the code ran). The frame rule is the one the
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A frame that meets an entry already open adds a wait | `ScopeConsistent` | `MCDiamond` | 47 221, 23 s |
+| A release folds into an entry its window has reopened | `NoStuckWait` | `MCCutChildBeside` | 721, 4 s |
 | A reflow makes its node run | `ReflowRan` | `MCReflow` | 1 385, 2 s |
 | A later poll's item reaches the propagation windows the run served through child windows | `ScopeConsistent` | `MCAsyncChain` | 4 032, 3 s |
 | A release to a sub-node reader carries the change of the sub-nodes it reads | `SubNodesPrecise` | `MCSubNodesCut` | 558, 2 s |
