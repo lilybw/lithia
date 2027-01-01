@@ -124,9 +124,6 @@ fn seed_cut_rerun(node: &NodeRef, rerun: CutRerun, work: &mut AfterUnlock) {
     let Some(parent) = rerun.window.upgrade() else {
         return;
     };
-    if node.runs_no_more() {
-        return;
-    }
     if !node.is_async_source() {
         node.scheduling().lock().creations_mut().cut_rerun_windows.push(parent.clone());
     } else if !node.refused_block_leaves_alone(rerun.run_at_cut, &parent) {
@@ -677,7 +674,7 @@ pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, Propagatio
         .map(|(id, _): (&PropagationWindowId, &OpenEntry)| *id)
         .collect();
     for window in ready {
-        if sched.body_run_state().entries.contains_key(&window) && decide(node, sched, window, work) {
+        if decide(node, sched, window, work) {
             work.spawns.push(node.clone());
         }
     }

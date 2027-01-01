@@ -102,7 +102,7 @@ fn every_parent_changes_no_more(node: &NodeRef) -> bool {
                 last_item::newest_change_from(node.as_node(), parent),
             )
     };
-    !parents.is_empty() && parents.iter().all(changes_no_more)
+    parents.iter().all(changes_no_more)
 }
 
 /// Whether `node`, or its output at `output`, changes no more: an output of a constant can still be written.

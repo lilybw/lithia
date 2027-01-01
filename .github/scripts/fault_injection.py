@@ -87,7 +87,10 @@ class DisabledPart:
 
 
 # Empty unless part of the engine is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = []
+DISABLED: list[DisabledPart] = [
+    DisabledPart("crates/lithia/src/engine/protocol", "the guards and the bound of the protocol are being taken out"),
+    DisabledPart("crates/lithia/src/engine/lifetime", "the guards and the unread warning are being taken out"),
+]
 
 FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
