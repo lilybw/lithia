@@ -20,8 +20,8 @@ pub(crate) struct Identity {
     /// lineage, which the same creation in the creator's next run shares (spec §7.4).
     pub(crate) writer: WriterId,
     pub(crate) scope: Arc<Scope>,
-    /// The runtime its runs and deferred drops go to, taken as it is freed; none for a plain source that needs none
-    /// (`expand/create.rs`, `needs_runtime`), and under loom, whose models run every task on their own executor.
+    /// The runtime it was made in, for its runs, loads and deferred drops, taken as it is freed; none for a node made
+    /// outside every runtime, and under loom, whose models run every task on their own executor.
     pub(crate) runtime: Option<Handle>,
     /// The options that shape its behaviour; part of a keyed node's identity.
     pub(crate) shape: Policies,

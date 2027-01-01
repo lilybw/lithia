@@ -29,8 +29,8 @@ pub(super) struct Creations {
 /// State of one run shared between its task and the scheduler.
 pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
-    /// The node's id; none once a run is made for a node already freed.
-    pub(crate) node_id: Option<NodeId>,
+    /// The node's id.
+    pub(crate) node_id: NodeId,
     /// The scope of the propagation windows the run serves, set once as it starts unless it is the node's; unset, the
     /// node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
@@ -61,7 +61,7 @@ enum BodyOfARun {
 
 impl RunControl {
     #[allow(clippy::disallowed_types)]
-    pub(crate) fn new(node: WeakNodeRef, node_id: Option<NodeId>, scope: Arc<Scope>) -> RunControl {
+    pub(crate) fn new(node: WeakNodeRef, node_id: NodeId, scope: Arc<Scope>) -> RunControl {
         RunControl {
             node,
             node_id,
@@ -82,7 +82,7 @@ impl RunControl {
     /// the allocation of `ended`, the control of a run that has ended, if nothing else refers to that one.
     #[inline]
     pub(crate) fn for_run(node: WeakNodeRef, identity: &Identity, ended: Option<Arc<RunControl>>) -> Arc<RunControl> {
-        let control: RunControl = RunControl::new(node, Some(identity.id), identity.scope.clone());
+        let control: RunControl = RunControl::new(node, identity.id, identity.scope.clone());
         match ended {
             Some(mut ended) => match Arc::get_mut(&mut ended) {
                 Some(unshared) => {

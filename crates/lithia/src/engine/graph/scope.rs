@@ -165,8 +165,6 @@ impl Drop for HoldsNodesForNow {
     }
 }
 
-/// A plain tokio task and the scope its writes go to.
-type TaskScope = (tokio::task::Id, Weak<Scope>);
 /// The scope of each plain task that wrote, by task id, and the size at which gone ones are pruned next.
 struct TaskScopes {
     map: BTreeMap<tokio::task::Id, Weak<Scope>>,
@@ -177,8 +175,6 @@ type ThreadScope = Option<Arc<Scope>>;
 
 crate::engine::sync::thread_local! {
     static THREAD_SCOPE: RefCell<ThreadScope> = const { RefCell::new(None) };
-    /// The task whose scope this thread looked up last, so its repeated writes skip `TASK_SCOPES`.
-    static LAST_TASK: RefCell<Option<TaskScope>> = const { RefCell::new(None) };
 }
 
 /// The scope of a task or thread lithia did not start.
@@ -197,39 +193,18 @@ static TASK_SCOPES: parking_lot::Mutex<TaskScopes> =
     parking_lot::Mutex::new(TaskScopes { map: BTreeMap::new(), prune_at: 64 });
 
 fn task_scope(id: tokio::task::Id) -> Arc<Scope> {
-    // A live cached scope is the one the map holds: an entry is replaced only once its scope is gone.
-    let cached: Option<Arc<Scope>> = LAST_TASK
-        .try_with(|last: &RefCell<Option<TaskScope>>| {
-            last.borrow()
-                .as_ref()
-                .filter(|(known, _): &&(tokio::task::Id, Weak<Scope>)| *known == id)
-                .and_then(|(_, weak): &(tokio::task::Id, Weak<Scope>)| weak.upgrade())
-        })
-        .ok()
-        .flatten();
-    if let Some(scope) = cached {
+    let mut scopes: parking_lot::MutexGuard<'_, TaskScopes> = TASK_SCOPES.lock();
+    if let Some(scope) = scopes.map.get(&id).and_then(Weak::upgrade) {
         return scope;
     }
-    let scope: Arc<Scope> = {
-        let mut scopes: parking_lot::MutexGuard<'_, TaskScopes> = TASK_SCOPES.lock();
-        match scopes.map.get(&id).and_then(Weak::upgrade) {
-            Some(scope) => scope,
-            None => {
-                // Pruned when the map has doubled since, so many live tasks prune in amortized O(1).
-                if scopes.map.len() >= scopes.prune_at {
-                    scopes.map.retain(|_, weak: &mut Weak<Scope>| weak.strong_count() > 0);
-                    scopes.prune_at = (scopes.map.len() * 2).max(64);
-                }
-                // Open propagation windows hold their scope, so a flush finds it while work remains; once the
-                // scope is gone there is nothing left to wait for, and a fresh one is equivalent.
-                let scope: Arc<Scope> = Scope::new();
-                scopes.map.insert(id, Arc::downgrade(&scope));
-                scope
-            }
-        }
-    };
-    let _ = LAST_TASK.try_with(|last: &RefCell<Option<TaskScope>>| {
-        *last.borrow_mut() = Some((id, Arc::downgrade(&scope)));
-    });
+    // Pruned when the map has doubled since, so many live tasks prune in amortized O(1).
+    if scopes.map.len() >= scopes.prune_at {
+        scopes.map.retain(|_, weak: &mut Weak<Scope>| weak.strong_count() > 0);
+        scopes.prune_at = (scopes.map.len() * 2).max(64);
+    }
+    // Open propagation windows hold their scope, so a flush finds it while work remains; once the
+    // scope is gone there is nothing left to wait for, and a fresh one is equivalent.
+    let scope: Arc<Scope> = Scope::new();
+    scopes.map.insert(id, Arc::downgrade(&scope));
     scope
 }

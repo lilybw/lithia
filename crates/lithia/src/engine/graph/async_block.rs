@@ -274,7 +274,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
         let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
         let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };
+        let started: StartedRun<K> = StartedRun { id, code, left_alone };
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5). One that gives the node nothing leaves it what it shows, such as a later write that took its load out.
         if gives_its_own {

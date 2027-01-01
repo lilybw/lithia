@@ -63,12 +63,6 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
-/// What an emit of a node's own value displaced, of any value type; called to drop it once the write lock is released.
-pub(crate) type DisplacedOwn = Box<dyn FnOnce(Option<&Handle>)>;
-
-/// The comparator a run took as it started, an `Option<Equals<K>>`, for the emits of a node of any value type `K`.
-pub(crate) type RunComparator = std::rc::Rc<dyn std::any::Any>;
-
 /// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
 /// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
 const IN_PLACE_LIMIT: usize = 1024;
@@ -138,12 +132,11 @@ pub(crate) fn land<K: NodeValue>(
         displaced.discarded = Some(next);
         return None;
     }
-    // A host-node's own value has a change stamp of its own, its outputs the others; a node a crate gives parts changes
-    // its own value and the parts its diff names (spec §7.6).
+    // A node a crate gives parts changes its own value and the parts its diff names. A host-node's own value has a
+    // change stamp of its own and no parts, its outputs the others, whatever a diff names there (spec §7.6).
+    let parts: SubNodeSet = if node.has_outputs() { SubNodeSet::EMPTY } else { parts };
     let mut changed: smallvec::SmallVec<[SubNode; 2]> = smallvec::smallvec![SubNode::NODE];
-    if !node.has_outputs() {
-        changed.extend(parts.iter());
-    }
+    changed.extend(parts.iter());
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));
     Some((stamp, parts))
 }

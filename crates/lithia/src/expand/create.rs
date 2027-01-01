@@ -130,11 +130,7 @@ where
             (Some(key), Some(captures))
         }
     };
-    let runtime: Option<Handle> = if needs_runtime(has_body, &outputs, key.is_some(), options.equals.as_ref()) {
-        runtime_for(has_body, site)
-    } else {
-        None
-    };
+    let runtime: Option<Handle> = runtime_for(has_body, site);
     // Every node has its state and error stamps, and a node a crate gives parts their stamps too; it starts `Pending`
     // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
@@ -144,7 +140,7 @@ where
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
     let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
-    let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
+    let creator: Option<NodeId> = run.as_ref().map(|r: &Arc<RunControl>| r.node_id);
     let targets: Vec<NodeRef> = targets_of(captured);
     let creator_node: Option<NodeRef> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node.upgrade());
     let id: NodeId = ids::next_node_id();
@@ -191,12 +187,12 @@ where
     if !parents.is_empty() {
         protocol::link::link(&erased, &parents);
     }
-    let keyed: bool = erased.keyed().is_some();
-    if keyed && top_level {
+    let key: Option<&KeyValue> = erased.key();
+    if key.is_some() && top_level {
         crate::engine::diag::key_outside_run(site);
     }
     let maker_lives: bool =
-        creator_node.as_ref().is_some_and(|creator: &NodeRef| join_creator(&erased, creator, keyed, site));
+        creator_node.as_ref().is_some_and(|creator: &NodeRef| join_creator(&erased, creator, key, site));
     drop(creator_node);
     if !maker_lives {
         // Made outside any run, or left behind as it is made.
@@ -280,15 +276,6 @@ pub(super) fn settle_reclaimed<K: NodeValue>(node: &TypedNodeRef<K>, key: KeyVal
     crate::engine::lifetime::drops::drop_later(key, node.as_node().identity().runtime());
 }
 
-/// Whether a new node needs its runtime. A plain source whose values, comparator and key never drop off the
-/// protocol never uses it, so it takes no share of the handle's count, which every thread on the runtime changes.
-fn needs_runtime<K: NodeValue>(runs: bool, outputs: &OutputCells, keyed: bool, equals: Option<&Equals<K>>) -> bool {
-    runs || !outputs.is_empty()
-        || keyed
-        || !crate::engine::lifetime::drops::drops_inline::<K>()
-        || equals.is_some_and(Equals::owns_data)
-}
-
 /// The distinct nodes a new node's captures may write: its targets (spec §7.4).
 fn targets_of(captured: &Captured) -> Vec<NodeRef> {
     let mut targets: Vec<NodeRef> = Vec::new();
@@ -320,17 +307,17 @@ fn lineage_for(
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
 /// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec
 /// §7.2, §10.1). False if the creator has ended.
-fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) -> bool {
+fn join_creator(node: &NodeRef, creator: &NodeRef, key: Option<&KeyValue>, site: &'static Site) -> bool {
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
     let held: bool = holds_creations(creator.as_node(), &guard);
     if held {
         let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
         support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
-    let alike: Vec<NodeRef> = guard.note_created(node, keyed, held);
+    let alike: Vec<NodeRef> = guard.note_created(node, key, held);
     let has_ended: bool = guard.disposed;
     drop(guard);
-    if is_duplicate(node, &alike) {
+    if key.is_some_and(|key: &KeyValue| is_duplicate(key, &alike)) {
         crate::engine::diag::duplicate_key(site);
     }
     drop(alike);
@@ -503,26 +490,4 @@ pub(crate) fn node_with_body_and_no_code(
     node.node.as_node().visible_state().phase.store(0, std::sync::atomic::Ordering::SeqCst);
     node.node.as_node().scheduling().lock().creation_undelivered = false;
     node
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_plain_source_that_drops_inline_goes_without_its_runtime() {
-        let none: OutputCells = Box::new([]);
-        assert!(!needs_runtime::<u32>(false, &none, false, None));
-        assert!(!needs_runtime::<String>(false, &none, false, None));
-        assert!(needs_runtime::<u32>(true, &none, false, None), "a node with a body");
-        assert!(needs_runtime::<u32>(false, &none, true, None), "a keyed node");
-        assert!(needs_runtime::<Vec<String>>(false, &none, false, None), "a value that may drop user code");
-        let owning: Equals<u32> = {
-            let owned: Vec<u32> = vec![1];
-            Equals::shared(move |a: &u32, b: &u32| owned.contains(a) && a == b)
-        };
-        assert!(needs_runtime::<u32>(false, &none, false, Some(&owning)));
-        let plain: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
-        assert!(!needs_runtime::<u32>(false, &none, false, Some(&plain)));
-    }
 }

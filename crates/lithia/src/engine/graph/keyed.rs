@@ -230,8 +230,8 @@ impl LastGivenValues {
 pub(crate) struct KeyedSet(BTreeMap<KeyHash, Bucket>);
 
 impl KeyedSet {
-    pub(crate) fn insert(&mut self, node: NodeRef) {
-        let hash: KeyHash = node.key().map_or(0, |key: &Key| key.hash);
+    /// Adds `node`, whose key hashes to `hash`.
+    pub(crate) fn insert(&mut self, hash: KeyHash, node: NodeRef) {
         self.0.entry(hash).or_default().push(node);
     }
 
@@ -293,21 +293,17 @@ pub(crate) fn has_key(node: &NodeRef, hash: KeyHash, value: &dyn DynKey) -> bool
     node.key().is_some_and(|own: &Key| own.matches(hash, value))
 }
 
-/// Adds a fresh keyed node to its creator's set; returns the nodes there already whose key hashes
-/// alike, for [`is_duplicate`] once the lock is released.
-pub(crate) fn note_fresh(creator: &mut SchedulingState, node: &NodeRef) -> Vec<NodeRef> {
-    let hash: KeyHash = node.key().map_or(0, |key: &Key| key.hash);
+/// Adds a fresh keyed node, whose key hashes to `hash`, to its creator's set; returns the nodes there already whose
+/// key hashes alike, for [`is_duplicate`] once the lock is released.
+pub(crate) fn note_fresh(creator: &mut SchedulingState, hash: KeyHash, node: &NodeRef) -> Vec<NodeRef> {
     let keyed: &mut KeyedSet = &mut creator.creations_mut().keyed_nodes;
     let alike: Vec<NodeRef> = keyed.bucket(hash, |_: &dyn AnyNode| true);
-    keyed.insert(node.clone());
+    keyed.insert(hash, node.clone());
     alike
 }
 
-/// Whether one of `alike` has `node`'s key: a run created it twice; reported, never refused.
-pub(crate) fn is_duplicate(node: &NodeRef, alike: &[NodeRef]) -> bool {
-    let Some(key) = node.key() else {
-        return false;
-    };
+/// Whether one of `alike` has `key`, a new node's: a run created it twice; reported, never refused.
+pub(crate) fn is_duplicate(key: &Key, alike: &[NodeRef]) -> bool {
     alike.iter().any(|other: &NodeRef| has_key(other, key.hash, &*key.value))
 }
 

@@ -369,7 +369,11 @@ mod tests {
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
     use crate::engine::fixtures::{SITE, source_holding, source_host};
+    use crate::engine::graph::ids;
     use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
+    use crate::engine::graph::scope::Scope;
+    use crate::engine::run::control::RunControl;
+    use crate::engine::run::emit::{self, Write, WrittenBy};
     use crate::engine::sync::{AtomicUsize, Mutex};
     use crate::expand::hosts::source_out;
     use crate::expand::options::DefaultComparator;
@@ -419,12 +423,11 @@ mod tests {
     /// A number whose drop is noted.
     struct Noted(u32, #[allow(dead_code)] NotesTheLock);
 
-    /// Another thread's keyed refresh takes a node's comparator while a write compares with it: the write's copy is then
-    /// the last, and what its closure owns, whose drop may write the node, drops with the write lock released. So does
-    /// the value written, where the comparator panics.
+    /// Another thread's keyed refresh takes a node's comparator while a write or an emit compares with it: its copy is
+    /// then the last, and what that owns, whose drop may write the node, drops off the protocol. So does the value.
     #[test]
     fn a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released() {
-        for panics in [false, true] {
+        for (emits, panics) in [(false, false), (false, true), (true, false), (true, true)] {
             let reached: Arc<Mutex<Option<WeakNodeRef>>> = Arc::new(Mutex::new(None));
             let owned: NotesTheLock = NotesTheLock::of(&reached);
             let comparators: NotesTheLock = owned.another();
@@ -445,9 +448,23 @@ mod tests {
             let node: SourceHandle<Noted> =
                 source_holding(Noted(0, values.another()), Options::new(Policies::new()).equals(compare));
             *reached.lock() = Some(Arc::downgrade(&node.node.erased()));
-            let written: std::thread::Result<()> =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(Noted(1, values.another()))));
+            let erased: NodeRef = node.node.erased();
+            // A run a source never started is its current one.
+            let control: RunControl = RunControl::new(Arc::downgrade(&erased), ids::next_node_id(), Scope::new());
+            let write = || {
+                let next: Noted = Noted(1, values.another());
+                if emits {
+                    let by: Write<'_> = Write { by: WrittenBy::Run(&control), output: None };
+                    emit::write_value(&erased, &by, Arc::new(next)).expect("it lands");
+                } else {
+                    node.set(next);
+                }
+            };
+            let gather: drops::DropGatherGuard = drops::gather_drops();
+            let written: std::thread::Result<()> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
             assert_eq!(written.is_err(), panics);
+            assert!(panics || comparators.noted() == (0, 0), "the copy waits for the operation's end");
+            drop(gather);
             assert_eq!(node.get().0, u32::from(!panics));
             assert_eq!(comparators.noted(), (1, 0), "the write let go of the last copy, and not under its lock");
             assert_eq!(values.noted(), (1, 0), "the value replaced or refused dropped, and not under the lock");
