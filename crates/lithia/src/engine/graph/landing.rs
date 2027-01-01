@@ -132,12 +132,11 @@ pub(crate) fn land<K: NodeValue>(
         displaced.discarded = Some(next);
         return None;
     }
-    // A host-node's own value has a change stamp of its own, its outputs the others; a node a crate gives parts changes
-    // its own value and the parts its diff names (spec §7.6).
+    // A node a crate gives parts changes its own value and the parts its diff names. A host-node's own value has a
+    // change stamp of its own and no parts, its outputs the others, whatever a diff names there (spec §7.6).
+    let parts: SubNodeSet = if node.has_outputs() { SubNodeSet::EMPTY } else { parts };
     let mut changed: smallvec::SmallVec<[SubNode; 2]> = smallvec::smallvec![SubNode::NODE];
-    if !node.has_outputs() {
-        changed.extend(parts.iter());
-    }
+    changed.extend(parts.iter());
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));
     Some((stamp, parts))
 }

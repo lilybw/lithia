@@ -464,3 +464,23 @@ async fn every_part_of_a_node_has_a_change_stamp_of_its_own_up_to_the_sixty_four
     lithia::flush().await;
     assert_eq!((count(&last), count(&both)), (2, 3));
 }
+
+/// A host-node's own value has no parts, its outputs having the other change stamps: a part a diff names there is its
+/// own value's change, and no output's (spec §7.6).
+#[lithia::test]
+async fn a_host_node_with_outputs_takes_a_write_that_changes_a_part_of_its_own_value() {
+    let host = node!((a: u32) { emit { node: (0u32, 0u32), a: 1 } }, { __layer: two_sub_nodes });
+    let (whole, output): (SourceHandle<(u32, u32)>, SourceHandle<u32>) = (host.node.handle().clone(), host.a.clone());
+    let runs: Arc<AtomicU32> = Arc::default();
+    let second: DerivedHandle<u32> = node!(|whole| whole.get().1);
+    let _output: DerivedHandle<u32> = node!(|output| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        *output.get()
+    });
+    lithia::flush().await;
+    host.node.set((3, 0)); // the part numbered as the output is
+    lithia::flush().await;
+    host.node.set((3, 7)); // the part past the last output
+    lithia::flush().await;
+    assert_eq!((*second.get(), count(&runs)), (7, 1), "the output's reader ran for its first value alone");
+}
