@@ -84,9 +84,9 @@ scope's live count.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
-- What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's locks, atomics and lazy
-  cells outside `sync.rs`. A use loom need not see, such as an id counter, a diagnostics table or a
-  handle's own flag, is allowed where it stands, with the reason beside it.
+- What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's other locks and lazy
+  cells, and `check.py`'s `unseen-by-loom` std's atomics and parking_lot's `Mutex`, outside `sync.rs`. A use
+  loom need not see, such as an id counter or a handle's own flag, is allowed where it stands, with the reason.
 - Debug checks: every release of a scheduling lock checks its invariants (`SchedulingState::check`), and propagation window
   tokens dropped unclosed fail a debug build.
 - Not modelled: reference counts (`Arc`, `Weak`) and tokio's internals. A race that lies entirely

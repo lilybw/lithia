@@ -75,6 +75,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -q
           python3 .github/scripts/spec_refs.py --check
+          python3 .github/scripts/check.py --only unseen-by-loom
           python3 .github/scripts/fault_injection.py --check
           python3 .github/scripts/tla_fault_injection.py --check
 
