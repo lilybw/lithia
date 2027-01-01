@@ -580,6 +580,10 @@ pub(crate) fn write_own<K: NodeValue>(
             Written { landed, state, next, ..Written::default() }
         },
     );
+    // The copy may be the last, where a refresh replaced the comparator meanwhile.
+    if let Some(equals) = equals {
+        equals.release(node.identity().runtime());
+    }
     match &written {
         // Refused: dropped, as what a commit displaces is, once the write lock is released.
         None => displaced.discarded = item,
