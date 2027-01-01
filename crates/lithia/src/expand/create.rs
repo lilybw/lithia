@@ -130,11 +130,7 @@ where
             (Some(key), Some(captures))
         }
     };
-    let runtime: Option<Handle> = if needs_runtime(has_body, &outputs, key.is_some(), options.equals.as_ref()) {
-        runtime_for(has_body, site)
-    } else {
-        None
-    };
+    let runtime: Option<Handle> = runtime_for(has_body, site);
     // Every node has its state and error stamps, and a node a crate gives parts their stamps too; it starts `Pending`
     // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
@@ -278,15 +274,6 @@ pub(super) fn settle_reclaimed<K: NodeValue>(node: &TypedNodeRef<K>, key: KeyVal
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
     crate::engine::lifetime::drops::drop_later(key, node.as_node().identity().runtime());
-}
-
-/// Whether a new node needs its runtime. A plain source whose values, comparator and key never drop off the
-/// protocol never uses it, so it takes no share of the handle's count, which every thread on the runtime changes.
-fn needs_runtime<K: NodeValue>(runs: bool, outputs: &OutputCells, keyed: bool, equals: Option<&Equals<K>>) -> bool {
-    runs || !outputs.is_empty()
-        || keyed
-        || !crate::engine::lifetime::drops::drops_inline::<K>()
-        || equals.is_some_and(Equals::owns_data)
 }
 
 /// The distinct nodes a new node's captures may write: its targets (spec §7.4).
@@ -503,26 +490,4 @@ pub(crate) fn node_with_body_and_no_code(
     node.node.as_node().visible_state().phase.store(0, std::sync::atomic::Ordering::SeqCst);
     node.node.as_node().scheduling().lock().creation_undelivered = false;
     node
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_plain_source_that_drops_inline_goes_without_its_runtime() {
-        let none: OutputCells = Box::new([]);
-        assert!(!needs_runtime::<u32>(false, &none, false, None));
-        assert!(!needs_runtime::<String>(false, &none, false, None));
-        assert!(needs_runtime::<u32>(true, &none, false, None), "a node with a body");
-        assert!(needs_runtime::<u32>(false, &none, true, None), "a keyed node");
-        assert!(needs_runtime::<Vec<String>>(false, &none, false, None), "a value that may drop user code");
-        let owning: Equals<u32> = {
-            let owned: Vec<u32> = vec![1];
-            Equals::shared(move |a: &u32, b: &u32| owned.contains(a) && a == b)
-        };
-        assert!(needs_runtime::<u32>(false, &none, false, Some(&owning)));
-        let plain: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
-        assert!(!needs_runtime::<u32>(false, &none, false, Some(&plain)));
-    }
 }
