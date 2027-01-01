@@ -228,8 +228,6 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
             start_child_window_rerun(rerun, work);
         }
     }
-    // Nothing comes in the place of loads a step dropped, so the windows held for them are released as they are.
-    work.dropped_loads.take_windows().let_go_into(work);
     // Releases in the order gathered: those a batch adds form the next batch.
     while !work.releases.is_empty() {
         for Release { from, readers, window, carry, since, writers, origin, uncounted } in
@@ -239,7 +237,6 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
             release_children(from.as_node(), readers, window, carry, &writers, origin, work);
             work.drop_after_unlock(from);
         }
-        work.dropped_loads.take_windows().let_go_into(work);
     }
     for diag in std::mem::take(&mut work.diags) {
         diag.emit();

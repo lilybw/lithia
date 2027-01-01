@@ -87,7 +87,10 @@ class DisabledPart:
 
 
 # Empty unless part of the engine is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = []
+DISABLED: list[DisabledPart] = [
+    DisabledPart(f"crates/lithia/src/engine/{part}", "a run takes the first step of each future it was handed")
+    for part in ("graph", "lifetime", "protocol", "run")
+]
 
 FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(

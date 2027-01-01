@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use lithia::{Accessor, Changes, DerivedHandle, Setter, SourceHandle, State, Unsettable, node};
 use tokio::sync::Notify;
 
-use crate::waits_for_first_polls::{Gate, Hold, gate};
+use crate::gate::{Gate, Hold, gate};
 
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)

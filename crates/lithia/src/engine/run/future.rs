@@ -23,12 +23,11 @@ use crate::engine::graph::scope::HoldsNodesForNow;
 use crate::engine::lifetime::ending;
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::protocol::deliver::ServedPropagationWindows;
 use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{self, EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy};
 use crate::engine::run::limit::TimeForLastEmission;
-use crate::engine::run::load::{HandedOver, UnstartedLoad, hand_over, start_tasks};
+use crate::engine::run::load::{FirstSteps, LoadOrigin, UnstartedLoad, start_tasks, take_first_steps};
 use crate::engine::{context, protocol};
 use crate::testing::run_tasks::RunTaskReference;
 
@@ -195,7 +194,7 @@ impl<K: NodeValue> RunFuture<K> {
                         newest: Stamp::NONE,
                         own_value: false,
                         since: ids::now(),
-                        opened: Vec::new(),
+                        made_in: Vec::new(),
                     };
                     stop(state, control);
                     closes.append(protocol::lifecycle::after_poll(node, control, polled, work));
@@ -252,42 +251,43 @@ impl<K: NodeValue> RunFuture<K> {
     }
 }
 
-/// Delivers a poll's batch and releases or ends its run, then starts the loads the poll handed over; a first poll that
-/// ended with nothing to deliver does all of it in one lock section (spec §7.3 items 1–2).
+/// Takes the first step of each load a poll handed over, delivers the poll's batch and releases or ends its run, then
+/// starts the loads that go on; a first poll that ended with nothing to deliver ends in one lock section (spec §7.3
+/// items 1–2).
 #[inline]
 fn end_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
     batch: Option<Batch>,
     polled: Result<PollOutcome, PanicPayload>,
-    emits: PolledEmits,
+    mut emits: PolledEmits,
     since: Stamp,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    let PolledEmits { newest, loads, own_value, .. }: PolledEmits = emits;
     let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {
         protocol::lifecycle::end_by_panic(node, control, &panic_message(&*panic))
     });
-    // What the body handed over goes on, whether it panicked since or not (spec §9.1).
-    let HandedOver { tasks, windows, held, mut closes }: HandedOver = hand_over(node, control, loads);
     let mut batch: Option<Batch> = batch;
-    if !held.is_empty() {
-        batch.get_or_insert_default().held.append(held);
+    let mut steps: FirstSteps = FirstSteps::default();
+    // What the body handed over goes on, whether it panicked since or not (spec §9.1). Most polls hand nothing over.
+    if !emits.loads.is_empty() {
+        let origin: Arc<LoadOrigin> = Arc::new(LoadOrigin::of_an_emit(node, control));
+        steps = take_first_steps(node, &origin, &mut emits, batch.get_or_insert_default());
     }
+    let (PolledEmits { newest, own_value, .. }, FirstSteps { go_on, made_in }): (PolledEmits, FirstSteps) =
+        (emits, steps);
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
     let ended: Option<PropagationWindowTokens> =
         if at_once { protocol::lifecycle::end_first_poll(node, control, (newest, since), work) } else { None };
-    closes.append(ended.unwrap_or_else(|| {
-        // A run's first poll releases the windows it serves itself.
-        let opened: ServedPropagationWindows = if control.first_release_done() { windows } else { Vec::new() };
-        let polled: PolledBody =
-            PolledBody { batch: batch.unwrap_or_default(), outcome, newest, own_value, since, opened };
+    let closes: PropagationWindowTokens = ended.unwrap_or_else(|| {
+        let batch: Batch = batch.unwrap_or_default();
+        let polled: PolledBody = PolledBody { batch, outcome, newest, own_value, since, made_in };
         protocol::lifecycle::after_poll(node, control, polled, work)
-    }));
-    start_tasks(node, tasks);
+    });
+    start_tasks(node, go_on);
     closes
 }
 

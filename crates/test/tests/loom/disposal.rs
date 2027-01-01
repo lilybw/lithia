@@ -367,7 +367,7 @@ fn a_load_lands_as_the_last_parent_of_its_node_is_disposed() {
             (x, node)
         });
         drop(captured);
-        assert!(model::run_one() && model::run_one(), "the run, and its load's first poll");
+        assert!(model::run_one(), "the run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| lithia::dispose(&x));
         lands.join().unwrap();
@@ -653,7 +653,7 @@ fn a_load_lands_as_its_host_node_is_disposed() {
             let reader: DerivedHandle<u32> = node!(|host.a| *host.a.get());
             (host, reader)
         });
-        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        assert!(model::run_one(), "the block's run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| lithia::dispose(&host));
         lands.join().unwrap();
@@ -671,7 +671,7 @@ fn a_load_lands_as_its_host_node_is_disposed_and_fails_it() {
         let scope: ModelScope = ModelScope::new();
         let host =
             scope.batch(|| node!((a: u32 { resilience: NONE }) { emit { a: async { SuspendOnce(false).await; 7 } } }));
-        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        assert!(model::run_one(), "the block's run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| lithia::dispose(&host));
         lands.join().unwrap();

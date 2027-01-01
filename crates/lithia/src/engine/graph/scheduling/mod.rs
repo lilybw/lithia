@@ -21,7 +21,7 @@ use crate::engine::graph::load::Load;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
-use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedList, ServedPropagationWindow};
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -116,8 +116,6 @@ pub(crate) struct RunSchedule {
     pub(crate) run_in_flight: Option<RunSlot>,
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
-    /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
-    pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
     /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
     /// first, once it declined one, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
     pub(crate) ran_at: Stamp,
@@ -138,7 +136,6 @@ impl RunSchedule {
             entries: OpenEntriesByPropagationWindow::default(),
             run_in_flight: None,
             handover: ServedList::new(),
-            first_polls_due: None,
             ran_at: Stamp::NONE,
             owes_a_run: false,
             lost_parents: None,
@@ -240,15 +237,9 @@ impl SchedulingState {
         }
         let served: &[ServedPropagationWindow] =
             runs.run_in_flight.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
-        let waiting: &[ServedPropagationWindow] =
-            runs.first_polls_due.as_deref().map_or(&[], |due: &FirstPollsDue| due.served.as_slice());
-        for record in served.iter().chain(&runs.handover).chain(waiting) {
+        for record in served.iter().chain(&runs.handover) {
             assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
         }
-        assert!(
-            runs.first_poll_is_due() || waiting.is_empty(),
-            "lithia: a propagation window waits for a first poll that has ended"
-        );
         assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
         assert!(
             runs.run_in_flight
@@ -383,11 +374,7 @@ impl SchedulingState {
     /// Whether any run work is pending or in flight.
     #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn busy(&self) -> bool {
-        self.run_slot().is_some()
-            || self.queued
-            || !self.handover().is_empty()
-            || self.releasing
-            || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
+        self.run_slot().is_some() || self.queued || !self.handover().is_empty() || self.releasing
     }
 
     /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
@@ -396,7 +383,6 @@ impl SchedulingState {
         self.run_slot().is_some()
             || self.next_run_is_due(node)
             || last_item::awaits_a_loss(self)
-            || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
             || self.awaits_a_load(node, None)
     }
 

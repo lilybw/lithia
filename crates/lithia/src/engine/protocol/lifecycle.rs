@@ -10,7 +10,7 @@ use crate::Failure;
 use crate::engine::diag;
 use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids;
-use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp, WriterId};
 use crate::engine::graph::lineage::{Lineage, LineagesByCreationPlace};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
@@ -18,17 +18,17 @@ use crate::engine::graph::propagation_window::{PropagationWindowTokens, Propagat
 use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{
-    FirstPollsDue, RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
+    RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
 };
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::lifetime::{ending, support};
+use crate::engine::lifetime::{ending, last_item, support};
 use crate::engine::protocol::after_unlock::{
     AfterUnlock, Release, drain, drain_returning_tokens, moved_on, release_or_fold,
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{
-    ServedPropagationWindows, deliver_after_the_run, deliver_children, deliver_into,
+    OwnItem, ServedPropagationWindows, deliver_beside_the_runs, deliver_children, deliver_into,
 };
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
@@ -87,17 +87,6 @@ pub(crate) fn start_run(
                     merge_served(&mut served, record);
                 },
             );
-            // What waits for the last run's loads alone goes to its successor, which may serve the same window (spec §7.2).
-            if let Some(due) = sched
-                .body_run_state()
-                .first_polls_due
-                .as_deref_mut()
-                .filter(|_: &&mut FirstPollsDue| !served.is_empty())
-            {
-                for record in std::mem::take(&mut due.served) {
-                    merge_served(&mut served, record);
-                }
-            }
             let failing: Option<Causes> = if !served.is_empty() && !node.visible_state().is_ghost() {
                 parent_failures(node, node.identity().shape.resilience)
             } else {
@@ -222,9 +211,8 @@ pub(crate) struct PolledBody {
     pub(crate) own_value: bool,
     /// The version clock as the poll began: its items changed after it.
     pub(crate) since: Stamp,
-    /// The child windows opened for the first polls of the loads that a later poll of its run handed over, whose items
-    /// they take too; none in a run's first poll, or for a poll that handed nothing over.
-    pub(crate) opened: ServedPropagationWindows,
+    /// The windows that what it handed over was made in, for a run torn down meanwhile; none if it handed nothing over.
+    pub(crate) made_in: ServedPropagationWindows,
 }
 
 /// Ends a poll of `control`'s run that panicked with `message`: the node fails, and what its runs handed over goes on; a
@@ -255,7 +243,7 @@ pub(crate) fn after_poll(
     polled: PolledBody,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    let PolledBody { batch, outcome, newest: own_stamp, own_value, since: polled_at, opened }: PolledBody = polled;
+    let PolledBody { batch, outcome, newest: own_stamp, own_value, since: polled_at, made_in }: PolledBody = polled;
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
@@ -324,7 +312,13 @@ pub(crate) fn after_poll(
         if stabilized.is_some() {
             node.wake_state_streams();
         }
-        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control.scope());
+        let stamp: Stamp = own_stamp.max(stabilized);
+        let own: Option<OwnItem<'_>> = stamp.is_some().then_some(OwnItem { node, stamp, since: polled_at });
+        let writer: Option<WriterId> = Some(node.identity().writer);
+        let closes: PropagationWindowTokens = deliver_beside_the_runs(batch, &made_in, writer, own, &control.scope());
+        // What it handed over may have ended in the poll, with no task left whose end would look.
+        last_item::come_to_rest(node);
+        return closes;
     };
     if stabilized.is_some() {
         node.wake_state_streams();
@@ -332,15 +326,15 @@ pub(crate) fn after_poll(
     let mut pending: PropagationWindowTokens = PropagationWindowTokens::new();
     if first {
         control.set_first_release_done();
-        pending.append(deliver_into(batch, &served, Some(node.identity().writer), None));
+        deliver_into(batch, &served, Some(node.identity().writer));
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
-            pending.append(deliver_children(node, &released, &opened, Batch::default(), own_stamp, polled_at, false));
+            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, polled_at, false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
         let stamp: Stamp = own_stamp.max(stabilized);
-        pending.append(deliver_children(node, &served, &opened, batch, stamp, polled_at, stabilizes));
+        pending.append(deliver_children(node, &served, batch, stamp, polled_at, stabilizes));
     }
     if cancelled {
         let handed_over: Stamp = own_stamp.max(stabilized);
@@ -699,7 +693,7 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, &Vec::new(), Batch::default(), stabilized, stabilized, true));
+        pending.append(deliver_children(node, &served, Batch::default(), stabilized, stabilized, true));
     }
     pending
 }
@@ -1125,7 +1119,7 @@ mod tests {
             newest: Stamp::NONE,
             own_value: false,
             since: Stamp::NONE,
-            opened: Vec::new(),
+            made_in: Vec::new(),
         }
     }
 
@@ -1387,7 +1381,6 @@ mod tests {
 
     #[test]
     fn a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it() {
-        use crate::engine::graph::ids::WriterId;
         use crate::engine::graph::propagation_window::PropagationWindow;
         use crate::engine::graph::sets::WriterSet;
         let node: NodeRef =

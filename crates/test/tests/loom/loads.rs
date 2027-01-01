@@ -19,13 +19,13 @@ fn state(node: &SourceHandle<u32>) -> State {
     *node.node.state().get()
 }
 
-/// A host-node's two outputs, each a load that has been polled once: the next poll of either gives its value.
+/// A host-node's two outputs, each a load that has taken its first step: the next poll of either gives its value.
 fn two_loads(scope: &ModelScope) -> (SourceHandle<u32>, SourceHandle<u32>) {
     let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
         let host = node!((a: u32, b: u32) { emit { a: later(7), b: later(8) } });
         (host.a.clone(), host.b.clone())
     });
-    assert!(model::run_one() && model::run_one() && model::run_one(), "the block's run, and a poll of each load");
+    assert!(model::run_one(), "the block's run, which takes each load's first step");
     (a, b)
 }
 
@@ -59,7 +59,7 @@ fn a_later_emit_stands_over_a_load_that_arrives_meanwhile() {
             });
             (n, host.a.clone())
         });
-        assert!(model::run_one() && model::run_one(), "the body's first poll and its load's, or the body's second");
+        assert!(model::run_one(), "the body's first poll, and its load's first step");
         let other: loom::thread::JoinHandle<()> = worker(1);
         let _: bool = model::run_one();
         other.join().unwrap();
@@ -83,10 +83,10 @@ fn a_later_load_from_outside_stands_over_one_that_arrives_meanwhile() {
     });
 }
 
-/// The input changes as the load of the run before is first polled, which never gives a value: the load is dropped, its
+/// The input changes as the task of the load of the run before starts, which never gives a value: the load is dropped, its
 /// future with it, and the next lands its own.
 #[test]
-fn a_rerun_drops_a_load_as_it_is_first_polled() {
+fn a_rerun_drops_a_load_as_its_task_starts() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let dropped: std::sync::Arc<StdMutex<u32>> = Default::default();
@@ -131,13 +131,10 @@ fn the_load_that_waits_starts_once_the_one_let_land_has_landed() {
             });
             (n, host.a.clone())
         });
-        // The first run and its load, then the second, which drops that, and the first poll of its own load.
+        // The first run and its load, then the second, which drops that and takes the first step of its own.
         while model::run_one() {}
         scope.batch(|| n.set(2));
-        assert!(model::run_one(), "the second run");
-        for _ in 0..2 {
-            let _: bool = model::run_one();
-        }
+        assert!(model::run_one() && model::run_one(), "the second run, and the end of the first's load");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(3));
         let _: bool = model::run_one();
@@ -164,7 +161,7 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
             });
             (n, host)
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         // Whichever of the two the worker leaves.
@@ -195,7 +192,7 @@ fn a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait() {
             });
             (n, node)
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         let _: bool = model::run_one();
@@ -217,7 +214,7 @@ fn a_load_that_arrives_as_a_parent_fails_its_node_lands_and_leaves_it_failed() {
             let host = node!(|parent| (a: u32 { resilience: NONE }) { emit { a: later(*parent.get()) } }, { resilience: NONE });
             (parent, host.a.clone())
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         // Its failure is delivered on this thread, as the other lands the output's load.
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
@@ -246,7 +243,7 @@ fn a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
             }, { resilience: NONE });
             (parent, host.a.clone())
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         // Its failure is delivered on this thread, as the output's load fails on the other.
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
@@ -276,7 +273,7 @@ fn a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again
                 emit { node: async move { later(parent).await / (run - 1) } };
             }, { resilience: NONE })
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
         let _: bool = model::run_one();
@@ -305,7 +302,7 @@ impl Drop for NotesDrop {
 }
 
 /// A host-node whose block ran in the call, with a load for its own value and one for its output, is disposed as its run
-/// starts and its loads are first polled: its own future drops, polled or not, and the output's with the output.
+/// starts and takes their first steps: its own future drops, polled or not, and the output's with the output.
 #[test]
 fn a_disposal_drops_the_loads_of_a_block_as_its_run_starts() {
     for polled_before in [0, 1] {
@@ -511,7 +508,7 @@ fn a_load_that_emitted_makes_way_for_the_next_runs() {
         // The second run's load takes over from the first's, so it is let land.
         while model::run_one() {}
         scope.batch(|| n.set(2));
-        assert!(model::run_one() && model::run_one(), "the second run, and its load's first poll");
+        assert!(model::run_one() && model::run_one(), "the second run, and the end of the first's load");
         let emits: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(3));
         let _: bool = model::run_one();
@@ -521,10 +518,10 @@ fn a_load_that_emitted_makes_way_for_the_next_runs() {
     });
 }
 
-/// A load is written over from outside as it is first polled, for which its node's reader waits in the run's window: the
-/// reader sees the write last, and the window ends whichever comes first (spec §7.3 item 2).
+/// A load is written over from outside as it takes its first step: its node's reader sees the write last, whichever comes
+/// first (spec §7.3 item 2).
 #[test]
-fn a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers() {
+fn a_write_stands_over_a_load_that_takes_its_first_step_meanwhile() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let seen: std::sync::Arc<StdMutex<Vec<u32>>> = Default::default();
@@ -533,34 +530,12 @@ fn a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers() {
             let reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
             (host.a.clone(), reader)
         });
-        assert!(model::run_one(), "the block's run");
-        let polls: loom::thread::JoinHandle<()> = worker(1);
+        let steps: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| a.set(5));
-        polls.join().unwrap();
+        steps.join().unwrap();
         scope.flush();
         assert_eq!((*a.get(), state(&a)), (5, State::Ready));
         assert_eq!(seen.lock().unwrap().last(), Some(&5));
-    });
-}
-
-/// A run's two loads, there at once, are first polled by two workers: their node's reader waits for both, and runs once.
-#[test]
-fn the_readers_of_two_loads_there_at_once_wait_for_both() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let seen: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = Default::default();
-        let _held = scope.batch(|| {
-            let host = node!((a: u32, b: u32) { emit { a: async { 7 }, b: async { 8 } } });
-            let reader: DerivedHandle<()> =
-                node!(|host.a as a, host.b as b| seen.lock().unwrap().push((*a.get(), *b.get())));
-            (host, reader)
-        });
-        assert!(model::run_one(), "the block's run");
-        let polls: loom::thread::JoinHandle<()> = worker(1);
-        let _: bool = model::run_one();
-        polls.join().unwrap();
-        scope.flush();
-        assert_eq!(*seen.lock().unwrap(), [(7, 8)]);
     });
 }
 
@@ -582,7 +557,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_goes_on() {
             }, { resilience: NONE });
             (parent, host.a.clone())
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
         let _: bool = model::run_one();
@@ -616,7 +591,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_or_fails_goes_on() 
                 });
                 (n, host)
             });
-            assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+            assert!(model::run_one(), "the first run, which takes its load's first step");
             let other: loom::thread::JoinHandle<()> = worker(1);
             scope.batch(|| n.set(2));
             let _: bool = model::run_one();
@@ -649,7 +624,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_without_the_own_val
             }, { init: 0 });
             (n, host)
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         let _: bool = model::run_one();
@@ -680,7 +655,7 @@ fn a_load_gives_the_own_value_as_the_next_run_starts() {
             });
             (n, host)
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let gives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         let _: bool = model::run_one();
@@ -713,7 +688,7 @@ fn a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait() {
             }, { init: 0 });
             (n, host)
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let gives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         let _: bool = model::run_one();
@@ -743,7 +718,7 @@ fn a_load_gives_the_own_value_as_a_parent_fails_its_node() {
                 } };
             }, { resilience: NONE, init: 0 })
         });
-        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        assert!(model::run_one(), "the first run, which takes its load's first step");
         let gives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
         let _: bool = model::run_one();
@@ -771,7 +746,7 @@ fn a_load_gives_the_own_value_as_a_write_drops_it() {
                 1u32
             })
         });
-        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        assert!(model::run_one(), "the block's run, which takes its load's first step");
         let gives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| host.a.set(5));
         let at_the_write: u32 = *host.node.get();
@@ -790,7 +765,7 @@ fn a_runtime_shuts_down_as_a_load_lands() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let host = scope.batch(|| node!((a: u32) { emit { a: later(7) } }));
-        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        assert!(model::run_one(), "the block's run, which takes its load's first step");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         model::shut_down();
         lands.join().unwrap();
@@ -805,10 +780,10 @@ fn a_runtime_shuts_down_as_a_load_lands() {
     });
 }
 
-/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the window it
-/// lands in stays open until that one was polled, so the reader runs once, on the newer value (spec §7.3 item 2).
+/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: that one takes its
+/// first step in the same poll, so the reader runs once, on the newer value (spec §7.3 item 2).
 #[test]
-fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in() {
+fn a_load_that_waited_steps_in_the_poll_the_one_before_it_lands_in() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let gate: Gate = Gate::default();
@@ -826,7 +801,7 @@ fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in()
             let reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
             (n, host.a.clone(), reader)
         });
-        // The second run's load takes over from the first's; the third's waits for it, and holds no window open.
+        // The second run's load takes over from the first's; the third's waits for it.
         for value in 2..=3u32 {
             scope.flush();
             scope.batch(|| n.set(value));
@@ -850,10 +825,10 @@ fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in()
     });
 }
 
-/// A write of another scope comes as a run starts, which takes it in, and hands over a load that is there at once: the
-/// write's propagation window waits for the load's first poll as for the run, so its flush sees the value (spec §7.2).
+/// A write of another scope comes as a run starts, which takes it in or is superseded, and hands over a load that is there
+/// at once: the write's flush sees the value of a load as new as it is (spec §7.2).
 #[test]
-fn a_write_a_run_took_in_waits_for_the_first_poll_of_its_load() {
+fn a_write_settles_with_the_load_of_the_run_that_took_it_in() {
     check(|| {
         let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
         let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
@@ -917,10 +892,10 @@ fn run_until(settled: impl Fn() -> bool) {
     }
 }
 
-/// Another scope writes as a load, there at once, is first polled on another thread: whether that is dropped before or
-/// lands, its scope settles with a value as new as its own write (spec §3.6, §7.2).
+/// Another scope writes as a run on another thread takes the first step of its load, there at once: whether that load is
+/// dropped before or lands, the run's scope settles with a value as new as its own write (spec §3.6, §7.2).
 #[test]
-fn a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_place() {
+fn a_run_superseded_as_its_load_steps_leaves_its_windows_to_the_next() {
     check(|| {
         let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
         let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
@@ -939,155 +914,5 @@ fn a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_pla
         assert!(*a.get() >= 2, "the write of 2 settled with {}", *a.get());
         polls.join().unwrap();
         scope.settle(&a);
-    });
-}
-
-/// A load that took over is first polled on another thread as the next run's, there at once too, comes to wait for it:
-/// that run's window waits for the first poll of both, so its flush sees the last value (spec §3.7, §7.3 item 4).
-#[test]
-fn a_load_that_waits_for_one_in_its_first_poll_holds_its_windows() {
-    check(|| {
-        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
-        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let n: SourceHandle<u32> = node!(1);
-            let host = node!(|n| (a: u32) {
-                let n: u32 = *n.get();
-                emit { a: async move {
-                    if n == 1 { std::future::pending::<()>().await }
-                    n
-                } };
-            });
-            (n, host.a.clone())
-        });
-        scope.flush();
-        scope.batch(|| n.set(2));
-        assert!(model::run_one(), "the second run, whose load takes over from the first's");
-        let polls: loom::thread::JoinHandle<()> = worker(1);
-        other.batch(|| n.set(3));
-        run_until(|| other.settled());
-        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
-        polls.join().unwrap();
-        scope.settle(&a);
-    });
-}
-
-/// Two sources and the output of a node that reads both, given a load of `10 * n + p`, there at once, by each run.
-fn a_node_of_two_with_a_load(scope: &ModelScope) -> (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) {
-    let made: (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-        let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
-        let host = node!(|n, p| (a: u32) {
-            let both: u32 = *n.get() * 10 + *p.get();
-            emit { a: async move { both } };
-        });
-        (n, p, host.a.clone())
-    });
-    scope.flush();
-    made
-}
-
-/// Has another scope write 3 to `n` and `p`, which the run `p` made due reads before they are delivered: their window
-/// waits for the first poll of the load that run hands over, which is next to come, with the node's children counted.
-fn waits_for_a_first_poll(scope: &ModelScope, other: &ModelScope, n: &SourceHandle<u32>, p: &SourceHandle<u32>) {
-    scope.batch(|| p.set(2));
-    other.batch(|| {
-        n.set(3);
-        p.set(3);
-        assert!(model::run_one(), "the run that reads them");
-    });
-    assert!(!other.settled(), "the load was not polled yet");
-}
-
-/// A reader is made as another scope's writes, which a run took in, wait for the first poll of its load: it is framed
-/// for them, so their scope settles with the reader on them (spec §7.2).
-#[test]
-fn a_reader_made_while_a_write_waits_for_a_first_poll_is_framed_for_it() {
-    check(|| {
-        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
-        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
-        waits_for_a_first_poll(&scope, &other, &n, &p);
-        let reads: DerivedHandle<u32> = scope.batch(|| node!(|a| *a.get()));
-        run_until(|| other.settled());
-        assert_eq!(*reads.get(), 33);
-        scope.settle(&reads);
-    });
-}
-
-/// A node is let go of, with its sources, as another scope's writes wait for the first poll of its load: their scope
-/// settles all the same (spec §7.2, §10.1).
-#[test]
-fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
-    check(|| {
-        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
-        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
-        waits_for_a_first_poll(&scope, &other, &n, &p);
-        drop((n, p, a));
-        while model::run_one() {}
-        assert!(other.settled(), "nothing is left to wait for");
-    });
-}
-
-/// A node is replaced, as its maker runs again, while another scope's writes wait for the first poll of its load: their
-/// scope settles all the same (spec §7.2, §10.1).
-#[test]
-fn a_node_replaced_while_a_write_waits_for_a_first_poll_settles_it() {
-    check(|| {
-        let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
-            (ModelScope::new(), ModelScope::new(), ModelScope::new());
-        let (n, p, again): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
-            scope.batch(|| (node!(1), node!(1), node!(1)));
-        let maker: DerivedHandle<()> = scope.batch(|| {
-            node!(|again| {
-                let _: lithia::Ref<u32> = again.get();
-                let _ = node!(|n, p| (a: u32) {
-                    let both: u32 = *n.get() * 10 + *p.get();
-                    emit { a: async move { both } };
-                });
-            })
-        });
-        scope.flush();
-        waits_for_a_first_poll(&scope, &other, &n, &p);
-        third.batch(|| again.set(2));
-        let works: loom::thread::JoinHandle<()> = worker(1);
-        while model::run_one() {}
-        works.join().unwrap();
-        while model::run_one() {}
-        assert!(other.settled() && third.settled(), "nothing is left to wait for");
-        drop((n, p, again, maker));
-    });
-}
-
-/// A node that is to be culled is written to beside the first poll of its load, for which another scope's writes wait: it
-/// runs on that as well, every scope settles, and what looks at it afterwards has it run no more (spec §7.2, §10.1).
-#[test]
-fn a_node_to_be_culled_runs_on_a_write_beside_a_first_poll_and_ends() {
-    check(|| {
-        let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
-            (ModelScope::new(), ModelScope::new(), ModelScope::new());
-        let runs: Arc<StdMutex<Vec<u32>>> = Arc::default();
-        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1).scoped());
-            let runs: Arc<StdMutex<Vec<u32>>> = runs.clone();
-            let host = node!(|n, p| (a: u32) {
-                let both: u32 = *n.get() * 10 + *p.get();
-                runs.lock().unwrap().push(both);
-                emit { a: async move { both } };
-            });
-            (n, p, host.a.clone())
-        });
-        scope.flush();
-        waits_for_a_first_poll(&scope, &other, &n, &p);
-        let state: StateReader = a.node.state();
-        drop((p, a)); // `p` is scoped, so the node ends once its work is over
-        third.batch(|| n.set(4));
-        let works: loom::thread::JoinHandle<()> = worker(1);
-        works.join().unwrap();
-        while model::run_one() {}
-        assert!(other.settled() && third.settled() && scope.settled(), "nothing is left to wait for");
-        let kept: StateReader = scope.batch(|| state.clone());
-        scope.settle(&kept);
-        assert_eq!((runs.lock().unwrap().clone(), *kept.get()), (vec![11, 33, 43], State::Ready));
-        drop((kept, state, n));
-        scope.flush();
-        assert_eq!(scope.live(), 0);
     });
 }

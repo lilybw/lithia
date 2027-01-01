@@ -26,7 +26,6 @@ use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
 use crate::engine::protocol::propagate::{Carry, Seed, evaluate_ready_entries, frame, release_children, seed};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::load::LoadOrigin;
 
 /// Propagation windows a run serves, each with the writer set its entry carried.
 pub(crate) type ServedPropagationWindows = Vec<(Arc<PropagationWindow>, WriterSet)>;
@@ -133,44 +132,24 @@ fn reruns_on_reflow(node: &NodeRef, writer: Option<WriterId>) -> bool {
 }
 
 /// Delivers a batch into `targets`, windows with their base writer sets, to which its writes add `writer` and its
-/// creations don't (spec §7.1, §7.4); tokens of the windows it lets go of, for the caller to close.
-pub(crate) fn deliver_into(
-    batch: Batch,
-    targets: &[(Arc<PropagationWindow>, WriterSet)],
-    writer: Option<WriterId>,
-    own: Option<OwnItem<'_>>,
-) -> PropagationWindowTokens {
-    deliver_framed(batch, targets, writer, own, Framing::Served)
+/// creations don't (spec §7.1, §7.4).
+pub(crate) fn deliver_into(batch: Batch, targets: &[(Arc<PropagationWindow>, WriterSet)], writer: Option<WriterId>) {
+    deliver_framed(batch, targets, writer, None, Framing::Served);
 }
 
-/// Delivers a node's `item` into `windows`, with nothing beside it.
-pub(super) fn deliver_item(windows: &ServedPropagationWindows, item: OwnItem<'_>) {
-    deliver_framed(Batch::default(), windows, None, Some(item), Framing::Served).close();
-}
-
-/// Like `deliver_into`, framing as `framing` says.
+/// Like `deliver_into`, with a node's `own` item, and framing as `framing` says.
 fn deliver_framed(
     batch: Batch,
     targets: &[(Arc<PropagationWindow>, WriterSet)],
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
     framing: Framing,
-) -> PropagationWindowTokens {
+) {
     if batch.is_empty() && own.is_none() {
-        return PropagationWindowTokens::new();
+        return;
     }
     // Kept until this returns, with every change on its way.
-    let Batch {
-        writes,
-        reflows,
-        creations,
-        refreshes,
-        owed_runs,
-        lost_parents,
-        defers,
-        kept: _kept,
-        held: held_windows,
-    }: Batch = batch;
+    let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept: _kept }: Batch = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty()
         && creations.is_empty()
@@ -368,54 +347,32 @@ fn deliver_framed(
         work.drop_after_unlock(node);
     }
     drain(&mut work);
-    held_windows.bring_what_took_its_place(writer)
 }
 
 /// Delivers an outside batch as a new root window of `scope`, with an empty writer set.
 pub(crate) fn deliver_outside(batch: Batch, scope: &Arc<Scope>) {
-    deliver_returning_guard_token(batch, scope).close();
+    deliver_in_a_root(batch, None, scope).close();
 }
 
-/// Like `deliver_outside`, but hands the propagation window's guard token back to the caller.
-pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) -> PropagationWindowTokens {
+/// Delivers a batch, with a node's `own` item, as a new root window of `scope`, whose guard token the caller closes.
+fn deliver_in_a_root(batch: Batch, own: Option<OwnItem<'_>>, scope: &Arc<Scope>) -> PropagationWindowTokens {
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
-    if batch.is_empty() {
+    if batch.is_empty() && own.is_none() {
         return tokens;
     }
     let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
     scope.set_last(&window);
-    tokens.append(deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff));
+    let framing: Framing = if own.is_some() { Framing::Fresh } else { Framing::CutOff };
+    deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, own, framing);
     tokens.push(window);
     tokens
 }
 
-/// Delivers a poll's batch, with the node's item if it has a stamp, once the run is no longer the node's: as a new root
-/// window of `scope`, whose guard token the caller closes.
-pub(crate) fn deliver_after_the_run(
-    node: &NodeRef,
-    batch: Batch,
-    own_stamp: Stamp,
-    since: Stamp,
-    scope: &Arc<Scope>,
-) -> PropagationWindowTokens {
-    if !own_stamp.is_some() {
-        return deliver_returning_guard_token(batch, scope);
-    }
-    let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
-    scope.set_last(&window);
-    let own: OwnItem<'_> = OwnItem { node, stamp: own_stamp, since };
-    let into: [(Arc<PropagationWindow>, WriterSet); 1] = [(window.clone(), WriterSet::new())];
-    let mut tokens: PropagationWindowTokens = deliver_framed(batch, &into, None, Some(own), Framing::Fresh);
-    tokens.push(window);
-    tokens
-}
-
-/// Delivers a run's later batch, with the node's item if it has a stamp or the node failed, into those `opened` for the
-/// poll or a child of each window it serves; returns those it opened, whose guard tokens the caller closes.
+/// Delivers a run's later batch, with the node's item if it has a stamp or the node failed, in a child of each window it
+/// serves; returns those it opened, whose guard tokens the caller closes.
 pub(crate) fn deliver_children(
     node: &NodeRef,
     served: &[(Arc<PropagationWindow>, WriterSet)],
-    opened: &ServedPropagationWindows,
     batch: Batch,
     own_stamp: Stamp,
     since: Stamp,
@@ -423,58 +380,23 @@ pub(crate) fn deliver_children(
 ) -> PropagationWindowTokens {
     // A failure reaches the children as an item that changed nothing: each checks its resilience.
     let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp, since });
-    if opened.is_empty() {
-        return deliver_in_children(served, batch, Some(node.identity().writer), own);
-    }
-    deliver_into(batch, opened, Some(node.identity().writer), own)
+    deliver_in_children(served, batch, Some(node.identity().writer), own)
 }
 
-/// Delivers what the code of a load wrote in a child of each window the load was made in, with their writers, or in a
-/// window of its own if made outside every run (spec §7.3 item 3, §7.4).
-pub(crate) fn deliver_for_load(origin: &LoadOrigin, batch: Batch) -> PropagationWindowTokens {
-    if origin.windows.is_empty() {
-        return deliver_returning_guard_token(batch, &origin.scope);
+/// Delivers what `writer`'s code did beside the runs of its node, a load's or that of a run torn down, with the node's `own`
+/// item: in a child of each window of `made_in`, with their writers, or in a new root window of `scope` where it was made
+/// in none (spec §7.3 item 3, §7.4).
+pub(crate) fn deliver_beside_the_runs(
+    batch: Batch,
+    made_in: &ServedPropagationWindows,
+    writer: Option<WriterId>,
+    own: Option<OwnItem<'_>>,
+    scope: &Arc<Scope>,
+) -> PropagationWindowTokens {
+    if made_in.is_empty() {
+        return deliver_in_a_root(batch, own, scope);
     }
-    deliver_in_children(&origin.windows, batch, origin.writer, None)
-}
-
-/// Opens a child of each window of `served`, with its writers; each holds its guard token, for the caller to close.
-pub(crate) fn child_windows(
-    served: &[(Arc<PropagationWindow>, WriterSet)],
-) -> (ServedPropagationWindows, PropagationWindowTokens) {
-    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
-    let open = |(window, writers): &(Arc<PropagationWindow>, WriterSet)| -> (Arc<PropagationWindow>, WriterSet) {
-        let child: Arc<PropagationWindow> = PropagationWindow::child(window);
-        tokens.push(child.clone());
-        (child, writers.clone())
-    };
-    (served.iter().map(open).collect(), tokens)
-}
-
-/// The windows a poll of `run` gives its items to, each with a token for the caller to close; none once the node's run
-/// is another. Counts one first poll due, till the loads it hands over count their own (spec §7.2).
-pub(crate) fn windows_of_a_poll(
-    node: &NodeRef,
-    run: &RunControl,
-) -> (ServedPropagationWindows, PropagationWindowTokens) {
-    let first: bool = !run.first_release_done();
-    let mut windows: ServedPropagationWindows = ServedPropagationWindows::new();
-    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
-    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-    guard.body_run_state().first_polls_due.get_or_insert_default().count += 1;
-    // At the run's first poll the windows it serves, or a child of one an earlier run released; later a child of each.
-    let slot: Option<&RunSlot> = guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id());
-    for record in slot.into_iter().flat_map(|slot: &RunSlot| &slot.served) {
-        let window: Arc<PropagationWindow> = if first && !record.released {
-            record.window.open_token();
-            record.window.clone()
-        } else {
-            PropagationWindow::child(&record.window)
-        };
-        tokens.push(window.clone());
-        windows.push((window, record.writers.clone()));
-    }
-    (windows, tokens)
+    deliver_in_children(made_in, batch, writer, own)
 }
 
 /// Delivers `batch`, `writer`'s, and its item as one child window for each of `served`; they still hold their guard
@@ -488,8 +410,14 @@ fn deliver_in_children(
     if batch.is_empty() && own.is_none() {
         return PropagationWindowTokens::new();
     }
-    let (children, mut tokens): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(served);
-    tokens.append(deliver_framed(batch, &children, writer, own, Framing::Fresh));
+    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
+    let open = |(window, writers): &(Arc<PropagationWindow>, WriterSet)| -> (Arc<PropagationWindow>, WriterSet) {
+        let child: Arc<PropagationWindow> = PropagationWindow::child(window);
+        tokens.push(child.clone());
+        (child, writers.clone())
+    };
+    let children: ServedPropagationWindows = served.iter().map(open).collect();
+    deliver_framed(batch, &children, writer, own, Framing::Fresh);
     tokens
 }
 
@@ -507,7 +435,8 @@ pub(crate) fn deliver(target: &BatchTarget, batch: Batch) -> PropagationWindows 
         }
         BatchTarget::Run(run) => deliver_for_run(run, batch),
         BatchTarget::Load(origin) => {
-            let tokens: PropagationWindowTokens = deliver_for_load(origin, batch);
+            let tokens: PropagationWindowTokens =
+                deliver_beside_the_runs(batch, &origin.windows, origin.writer, None, &origin.scope);
             let windows: PropagationWindows = tokens.windows();
             tokens.close();
             windows
@@ -532,7 +461,7 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> PropagationWindows {
     match served_by(run).filter(|_: &(NodeRef, ServedPropagationWindows)| !run.is_cancelled()) {
         Some((node, served)) => {
             let tokens: PropagationWindowTokens =
-                deliver_children(&node, &served, &Vec::new(), batch, Stamp::NONE, Stamp::NONE, false);
+                deliver_children(&node, &served, batch, Stamp::NONE, Stamp::NONE, false);
             drop(node);
             let windows: PropagationWindows = tokens.windows();
             tokens.close();
