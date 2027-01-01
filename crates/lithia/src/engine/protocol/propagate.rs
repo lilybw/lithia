@@ -124,6 +124,9 @@ fn seed_cut_rerun(node: &NodeRef, rerun: CutRerun, work: &mut AfterUnlock) {
     let Some(parent) = rerun.window.upgrade() else {
         return;
     };
+    if node.runs_no_more() {
+        return;
+    }
     if !node.is_async_source() {
         node.scheduling().lock().creations_mut().cut_rerun_windows.push(parent.clone());
     } else if !node.refused_block_leaves_alone(rerun.run_at_cut, &parent) {
@@ -782,6 +785,27 @@ mod tests {
         let logged: usize = work.diags.len();
         drain(&mut work);
         logged
+    }
+
+    #[test]
+    fn a_cut_writer_disposed_of_before_its_rerun_keeps_no_window() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let writer: DerivedHandle<u32> = derived_running(&[], || 0, Options::new(Policies::new()));
+        let node: NodeRef = writer.node.erased();
+        let cut_in: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
+        node.scheduling().lock().cut_reruns_owed.note_cut();
+        let rerun: CutRerun = CutRerun {
+            node: Arc::downgrade(&node),
+            window: Arc::downgrade(&cut_in),
+            writers: WriterSet::default(),
+            run_at_cut: RunId::NONE,
+            reasons_outlasting_a_failure: RunReason::empty(),
+        };
+        crate::dispose(&writer);
+        rerun_cut(rerun);
+        assert_eq!(Arc::strong_count(&cut_in), 1, "the handle on the node would keep the window");
     }
 
     #[test]

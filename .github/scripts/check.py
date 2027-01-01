@@ -52,7 +52,8 @@ class Step:
 
 # std's atomics and parking_lot's `Mutex`, which loom cannot see; std's `Ordering` is only a word to pass.
 UNSEEN_BY_LOOM: re.Pattern[str] = re.compile(
-    r"std::sync::(?:atomic\b(?!::Ordering\b)|\{[^;]*?\batomic\b(?!::Ordering\b))|parking_lot::(?:\{[^;]*?)?\bMutex\b"
+    r"(?:std|core)::(?:\{[^;]*?\b)?sync::(?:atomic\b(?!::Ordering\b)|\{[^;]*?\batomic\b(?!::Ordering\b))"
+    r"|parking_lot::(?:\{[^;]*?)?(?:\*|\bMutex\b)"
 )
 
 
