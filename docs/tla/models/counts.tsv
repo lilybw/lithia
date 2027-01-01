@@ -59,8 +59,6 @@ MCEmitterStarved/13	16312	13	quick
 MCEmitterTwice	1131004	50	ci
 MCEmitterTwice/20	35162	20	quick
 MCFastRise	2409	16	quick
-MCFirstPolls	39240	28	quick
-MCFirstPollsFreed	13468	27	quick
 MCFlickerApart	403082	51	ci
 MCFlickerApart/20	33595	20	quick
 MCFlickerDispose	39980	49	ci
