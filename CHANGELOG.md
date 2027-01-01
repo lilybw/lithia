@@ -382,6 +382,8 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 3.5, 7.6 | `reflow` of a host-node reruns the readers of its own value alone: an output is a node of its own, whose readers it reran too | maintainer |
 | 3.6, 10.5 | Fixed: a load handed to an output disposed of meanwhile is refused, where nothing would have ended it | review |
 | 7.2, 10.4, 11.4 | Fixed: a host-node disposed of as a write framed what is below it could leave that write's propagation window open for good: a reader of an output, framed once the host-node had settled its entry, waited for a release that had gone by, and `flush` did not return. Framing asks under the reader's lock whether the node above still owes it. The last value a disposed host-node emitted reaches every reader of its outputs that live on; it was lost where another reader was being linked meanwhile | loom |
+| 12 | The warning on a memo that support keeps running though nothing reads it is gone: a node need not be read by anything, and nodes that pile up are still told by the growth warning | maintainer |
+| 7.2, 12 | A `batches: WHOLE` node waits until every batch on its way has reached it whole, however long that takes: under input that never pauses it does not run until the input pauses. It ran anyway after 64 had become ready, and warned | maintainer |
 | 11.3 | Fixed: `load` and `try_load` on a plain source from a thread outside its runtime panicked where its value drops without user code, as a `u32`'s, and ran where it may not, as a `Vec<String>`'s: every node now takes the runtime it is made in | review |
 
 ## 0.4.0

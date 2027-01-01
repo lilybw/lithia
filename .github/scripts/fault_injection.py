@@ -116,16 +116,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "W3", "A written node's release reaching every subscriber it has at release time, not those its framing "
         "counted, the readers of the sub-nodes it changed, so a reader of another sub-node is released too (spec §7.6)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
-        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().expect(\"each release was framed above\");\n",
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().expect(\"each release was framed above\");\n"
         "            let readers: Readers = node.scheduling().readers(&SubNodesChanged::Every);\n",
         "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
-    ),
-    FaultInjectionTest(
-        "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {\n",
-        "        if sched.body_run_state().whole_deferred >= u32::MAX {\n",
-        "edge", "a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long",
     ),
     FaultInjectionTest(
         "F1", "The fast path keeping runs of another runtime", "crates/lithia/src/engine/exec/fast_path.rs",

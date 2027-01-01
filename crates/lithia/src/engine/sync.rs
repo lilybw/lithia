@@ -2,175 +2,20 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The engine's locks, atomics and thread-locals: std's and parking_lot's, or loom's under `--cfg lithia_loom`, so the
-//! model checker sees each (spec §11.4 step 8); `clippy.toml` keeps others out but where a use says why loom need not.
+//! model checker sees each (spec §11.4 step 8); `clippy.toml` and `check.py` keep others out but where a use says why.
 
 #![allow(clippy::disallowed_types)]
 
 #[cfg(not(lithia_loom))]
-use std::sync::atomic::Ordering;
-
+pub(crate) use parking_lot::{Mutex, MutexGuard};
+// A fence is among them since loom checks `SeqCst` fences, though it treats `SeqCst` accesses as `AcqRel`.
 #[cfg(not(lithia_loom))]
-pub(crate) use parking_lot::MutexGuard;
-
-/// A non-poisoning mutex: parking_lot's, or loom's under `--cfg lithia_loom`.
-#[cfg(not(lithia_loom))]
-#[derive(Default)]
-pub(crate) struct Mutex<T: ?Sized>(parking_lot::Mutex<T>);
-
-#[cfg(not(lithia_loom))]
-impl<T> Mutex<T> {
-    pub(crate) const fn new(value: T) -> Mutex<T> {
-        Mutex(parking_lot::Mutex::new(value))
-    }
-}
-
-/// The lock of a value whose type may end unsized.
-#[cfg(not(lithia_loom))]
-impl<T: ?Sized> Mutex<T> {
-    #[inline]
-    pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
-        self.0.lock()
-    }
-
-    #[inline]
-    pub(crate) fn get_mut(&mut self) -> &mut T {
-        self.0.get_mut()
-    }
-
-    /// Whether a thread holds the lock, for a test that checks none does where one must not.
-    #[cfg(test)]
-    pub(crate) fn is_locked(&self) -> bool {
-        self.0.is_locked()
-    }
-}
-
-/// Declares an atomic of the engine over std's, with the operations the engine uses.
-#[cfg(not(lithia_loom))]
-macro_rules! atomic {
-    ($(#[$doc:meta])* $name:ident, $std:ty, $value:ty $(, $int:ident)?) => {
-        $(#[$doc])*
-        #[derive(Debug, Default)]
-        #[repr(transparent)]
-        pub(crate) struct $name($std);
-
-        // One set of operations for every width; not every atomic uses each.
-        #[allow(dead_code)]
-        impl $name {
-            pub(crate) const fn new(value: $value) -> $name {
-                $name(<$std>::new(value))
-            }
-
-            #[inline]
-            pub(crate) fn load(&self, order: Ordering) -> $value {
-                self.0.load(order)
-            }
-
-            #[inline]
-            pub(crate) fn store(&self, value: $value, order: Ordering) {
-                self.0.store(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn swap(&self, value: $value, order: Ordering) -> $value {
-                self.0.swap(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn compare_exchange_weak(
-                &self,
-                current: $value,
-                new: $value,
-                success: Ordering,
-                failure: Ordering,
-            ) -> Result<$value, $value> {
-                self.0.compare_exchange_weak(current, new, success, failure)
-            }
-
-            #[inline]
-            pub(crate) fn compare_exchange(
-                &self,
-                current: $value,
-                new: $value,
-                success: Ordering,
-                failure: Ordering,
-            ) -> Result<$value, $value> {
-                self.0.compare_exchange(current, new, success, failure)
-            }
-
-            #[inline]
-            pub(crate) fn fetch_update(
-                &self,
-                set: Ordering,
-                fetch: Ordering,
-                f: impl FnMut($value) -> Option<$value>,
-            ) -> Result<$value, $value> {
-                self.0.fetch_update(set, fetch, f)
-            }
-        }
-
-        $(atomic!(@$int $name, $value);)?
-    };
-    (@int $name:ident, $value:ty) => {
-        #[allow(dead_code)]
-        impl $name {
-            #[inline]
-            pub(crate) fn fetch_add(&self, value: $value, order: Ordering) -> $value {
-                self.0.fetch_add(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn fetch_sub(&self, value: $value, order: Ordering) -> $value {
-                self.0.fetch_sub(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn fetch_and(&self, value: $value, order: Ordering) -> $value {
-                self.0.fetch_and(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn fetch_or(&self, value: $value, order: Ordering) -> $value {
-                self.0.fetch_or(value, order)
-            }
-
-            #[inline]
-            pub(crate) fn fetch_max(&self, value: $value, order: Ordering) -> $value {
-                self.0.fetch_max(value, order)
-            }
-        }
-    };
-}
-
-#[cfg(not(lithia_loom))]
-atomic!(
-    /// An atomic flag of the engine.
-    AtomicBool, std::sync::atomic::AtomicBool, bool
-);
-#[cfg(not(lithia_loom))]
-atomic!(
-    /// An atomic `u32` of the engine.
-    AtomicU32, std::sync::atomic::AtomicU32, u32, int
-);
-#[cfg(not(lithia_loom))]
-atomic!(
-    /// An atomic `u64` of the engine.
-    AtomicU64, std::sync::atomic::AtomicU64, u64, int
-);
-#[cfg(not(lithia_loom))]
-atomic!(
-    /// An atomic `usize` of the engine.
-    AtomicUsize, std::sync::atomic::AtomicUsize, usize, int
-);
+pub(crate) use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, fence};
 
 #[cfg(lithia_loom)]
 pub(crate) use loom::sync::MutexGuard;
 #[cfg(lithia_loom)]
-pub(crate) use loom::sync::atomic::fence;
-#[cfg(lithia_loom)]
-pub(crate) use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
-/// A memory fence; loom checks `SeqCst` fences, though it treats `SeqCst` accesses as `AcqRel`.
-#[cfg(not(lithia_loom))]
-pub(crate) use std::sync::atomic::fence;
+pub(crate) use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, fence};
 
 /// Orders a `SeqCst` write of this thread before its `SeqCst` read of another location, as their single total order
 /// does; a fence under loom alone, which treats `SeqCst` accesses as `AcqRel` and checks only fences.

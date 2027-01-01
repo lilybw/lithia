@@ -175,17 +175,13 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: boo
     }
 }
 
-/// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
-/// last captured one may leave a memo unread (spec §12).
+/// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1).
 pub(crate) fn count_dropped_handle<P: Held>(node: &P, count: &HandleAnchoring, anchoring: bool) {
     if count.count.load(Ordering::Relaxed) {
         let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(&node.handle()));
         if !ended {
             let before: usize = node.as_node().lifetime().captured.fetch_sub(1, Ordering::SeqCst);
             debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
-            if before == 1 {
-                support::counts::check_unread(node.as_node());
-            }
             return;
         }
     }
@@ -266,9 +262,6 @@ impl Lease {
         for LeasedHandles { handle: NodeHandle { node, .. }, count, .. } in ended {
             let before: usize = node.lifetime().captured.fetch_sub(count, Ordering::SeqCst);
             debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
-            if before == count {
-                support::counts::check_unread(&*node);
-            }
         }
     }
 }
