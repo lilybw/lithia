@@ -90,15 +90,6 @@ impl<K: NodeValue> ValueLocation<K> {
         }
     }
 
-    /// The node itself, for a handle to a node's own value.
-    #[allow(dead_code)]
-    pub(crate) fn typed(&self) -> Option<&TypedNodeRef<K>> {
-        match self {
-            ValueLocation::Node(node) => Some(node),
-            ValueLocation::Output(..) => None,
-        }
-    }
-
     /// The handle `node!` takes as a dependency: an output's names its sub-node (spec §3.7 rule 7).
     pub(crate) fn handle(&self) -> NodeHandle {
         match self {

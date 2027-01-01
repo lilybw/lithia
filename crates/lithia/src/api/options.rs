@@ -153,11 +153,6 @@ impl<K: 'static> Equals<K> {
         }
     }
 
-    /// Whether dropping the comparator may run user code, so it drops off the protocol.
-    pub(crate) fn owns_data(&self) -> bool {
-        matches!(self.0, Compare::Shared(_, true))
-    }
-
     /// Whether it is a closure, which another creation at the same site may bring anew with other captures.
     pub(crate) fn is_closure(&self) -> bool {
         matches!(self.0, Compare::Shared(..))
@@ -354,7 +349,5 @@ mod tests {
         let owned: Vec<u64> = vec![1];
         let owning: Equals<u64> = Equals::shared(move |a: &u64, b: &u64| owned.contains(a) && a == b);
         assert!(matches!(owning.0, Compare::Shared(_, true)));
-        assert!(!plain.owns_data() && owning.owns_data());
-        assert!(!Equals::<u64>::sub_nodes(|_: &u64, _: &u64| crate::access::sub_nodes::SubNodeSet::EMPTY).owns_data());
     }
 }

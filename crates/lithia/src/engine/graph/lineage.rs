@@ -95,9 +95,7 @@ impl Lineage {
             match since.nth.iter().position(|(known, _): &(SiteAddress, Vec<Arc<Lineage>>)| *known == site) {
                 Some(index) => index,
                 None => {
-                    // A run usually makes as many here as the last one did.
-                    let expected: usize = at_site(&last.nth, site).map_or(0, <[Arc<Lineage>]>::len);
-                    since.nth.push((site, Vec::with_capacity(expected)));
+                    since.nth.push((site, Vec::new()));
                     since.nth.len() - 1
                 }
             };

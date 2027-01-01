@@ -1170,18 +1170,17 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops "
         "itself (spec §3.6, §8)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
-        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
+        "crates/lithia/src/engine/run/emit.rs",
+        "    displaced.release(node.identity().runtime());\n    written\n",
+        "    node.scheduling().current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
+        "    displaced.release(node.identity().runtime());\n    written\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     FaultInjectionTest(
-        "O3", "An emit of a node's own value not compared by the node's `equals`, as a returned value is (spec §3.6, §6.4)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        compare(self, self.body.value(), None, next, equals.as_ref())\n",
-        "        let _ = equals;\n"
-        "        compare(self, self.body.value(), None, next, None)\n",
+        "O3", "An emitted or returned value of a node's own not compared by the node's `equals` (spec §3.6, §6.4)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        |value: &K| -> Comparison { compare(node, cell, None, value, equals.as_ref()) },\n",
+        "        |value: &K| -> Comparison { let _ = &equals; compare(node, cell, None, value, None) },\n",
         "edge", "a_node_emit_equal_to_the_value_changes_nothing",
     ),
     FaultInjectionTest(
@@ -1836,10 +1835,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun "
         "for any output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
-        "                    cell.visible_state().version.load(Ordering::Acquire)\n",
-        "                    self.visible_state().version.load(Ordering::Acquire).max(\n"
-        "                        cell.visible_state().version.load(Ordering::Acquire),\n"
-        "                    )\n",
+        "                outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire)\n",
+        "                self.visible_state().version.load(Ordering::Acquire).max(\n"
+        "                    outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire),\n"
+        "                )\n",
         "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     FaultInjectionTest(

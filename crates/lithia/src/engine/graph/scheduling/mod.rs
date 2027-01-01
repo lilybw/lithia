@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
-use crate::engine::graph::keyed::{self, KeyedSet};
+use crate::engine::graph::keyed::{self, Key, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::load::Load;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers, WeakNodeRef};
@@ -436,13 +436,13 @@ impl SchedulingState {
 
     /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;
     /// returns the keyed nodes created before whose key hashes alike, to check for a duplicate.
-    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool, held: bool) -> Vec<NodeRef> {
+    pub(crate) fn note_created(&mut self, node: &NodeRef, key: Option<&Key>, held: bool) -> Vec<NodeRef> {
         crate::testing::trace::note_created(&mut self.trace, node);
         if !held {
             return Vec::new();
         }
-        if keyed {
-            keyed::note_fresh(self, node)
+        if let Some(key) = key {
+            keyed::note_fresh(self, key.hash, node)
         } else {
             self.creations_mut().generation.push(node.clone());
             Vec::new()

@@ -66,6 +66,20 @@ fn a_derived_node_needs_a_runtime() {
     assert!(created.is_err(), "as tokio::spawn would, creation without a runtime panics");
 }
 
+/// A source takes the runtime it is made in whatever its value's type, so a thread outside it can load it (spec §11.3).
+#[test]
+fn a_source_of_any_type_is_loaded_from_outside_its_runtime() {
+    let runtime: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
+    let (number, words): (SourceHandle<u32>, SourceHandle<Vec<String>>) =
+        runtime.block_on(async { (node!(1), node!(Vec::new())) });
+    let fields = runtime.block_on(async { node!(left: 1u32, right: 2u32) });
+    number.load(async { 5 });
+    words.try_load(async { vec![String::from("a")] }).expect("a live node");
+    fields.left.load(async { 7 });
+    runtime.block_on(lithia_test::until(|| (*number.get(), words.get().len(), *fields.left.get()) == (5, 1, 7)));
+}
+
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_current_thread_flavour_works() {
     let a: SourceHandle<u32> = node!(2);

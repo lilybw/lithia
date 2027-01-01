@@ -407,6 +407,58 @@ async fn a_reclaimed_node_takes_the_new_comparator() {
     assert_eq!(*child.get(), 12);
 }
 
+/// A run under way as its node is reclaimed, whose value, 5, the new comparator finds equal to the node's 0 (spec §10.1).
+async fn a_run_under_way_as_its_node_is_reclaimed(emits: bool) {
+    // Statics, so the child's body captures nothing and the reclaim leaves the node as it is.
+    static HELD: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    static RESUME: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    static RECLAIMED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    async fn hold(value: u32) -> u32 {
+        if value != 0 {
+            HELD.notify_one();
+            RESUME.notified().await;
+        }
+        value
+    }
+    let input: SourceHandle<u32> = node!(0);
+    let coarse: SourceHandle<bool> = node!(false);
+    let made: DerivedHandle<Option<DerivedHandle<u32>>> = node!(|coarse| {
+        let by_tens: bool = *coarse.get();
+        let equals = move |a: &u32, b: &u32| by_tens && a / 10 == b / 10;
+        let child: DerivedHandle<u32> = if *emits {
+            node!(
+                |input| {
+                    let held = hold(*input.get());
+                    async move { emit { node: held.await } }
+                },
+                { key: 0u8, equals: equals }
+            )
+        } else {
+            node!(|input| hold(*input.get()), { key: 0u8, equals: equals })
+        };
+        if by_tens {
+            RECLAIMED.notify_one();
+        }
+        Some(child)
+    });
+    lithia::flush().await;
+    let child: DerivedHandle<u32> = (*made.get()).clone().expect("made");
+    input.set(5);
+    HELD.notified().await;
+    coarse.set(true);
+    // Neither node settles while the child's run is held.
+    RECLAIMED.notified().await;
+    RESUME.notify_one();
+    lithia::testing::settled(&child).await;
+    assert_eq!(*child.get(), 0);
+}
+
+#[lithia::test]
+async fn a_run_under_way_as_its_node_is_reclaimed_compares_with_the_new_comparator() {
+    a_run_under_way_as_its_node_is_reclaimed(false).await;
+    a_run_under_way_as_its_node_is_reclaimed(true).await;
+}
+
 #[lithia::test]
 async fn a_refreshed_source_is_written_with_the_new_comparator() {
     let config: SourceHandle<(bool, u32)> = node!((false, 5));
