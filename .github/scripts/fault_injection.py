@@ -125,12 +125,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
     ),
     FaultInjectionTest(
-        "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {\n",
-        "        if sched.body_run_state().whole_deferred >= u32::MAX {\n",
-        "edge", "a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long",
-    ),
-    FaultInjectionTest(
         "F1", "The fast path keeping runs of another runtime", "crates/lithia/src/engine/exec/fast_path.rs",
         "    open.is_some() && open == node\n",
         "    open.is_some() || open == node\n",

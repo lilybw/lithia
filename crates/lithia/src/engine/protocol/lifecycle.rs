@@ -124,7 +124,6 @@ pub(crate) fn start_run(
                 suppress_from = left_alone;
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().owes_a_run = false;
-                sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
                 control.set_scope(&served[0].window.scope);
                 if let Some(creations) = sched.creations.as_deref_mut() {

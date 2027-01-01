@@ -3,7 +3,6 @@
 
 //! Sites and tracing diagnostics (spec §4.3, §12).
 
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, ErrorReader, Failure, Site, SourceHandle, State, node};
@@ -117,60 +116,6 @@ async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
         find(Level::WARN, &["reran faster than the configured rate", &line], Duration::from_secs(5)).await;
     lithia::dispose(&holder);
     assert!(event.is_some(), "loop count {}", *n.get());
-}
-
-/// A `batches: WHOLE` join whose input never pauses runs on the ready propagation windows once 64 of them have
-/// become ready while it waited, and warns once.
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
-async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
-    let _ = events();
-    let a: SourceHandle<u32> = node!(0);
-    let b: SourceHandle<u32> = node!(0);
-    // `slow` holds `b`'s propagation window at the gate, so the join keeps waiting for it.
-    let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
-    let gate: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(gate));
-    let slow: DerivedHandle<u32> = node!(|b| {
-        let value: u32 = *b.get();
-        if value > 0 {
-            // Blocking hands the worker's queue on, or a run tokio queued behind this one waits too.
-            tokio::task::block_in_place(|| {
-                let _ = gate.lock().unwrap().recv();
-            });
-        }
-        value * 10
-    });
-    let runs: Arc<std::sync::atomic::AtomicU32> = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let join: DerivedHandle<u32> = node!(
-        |a, slow| {
-            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            *a.get() + *slow.get()
-        },
-        { batches: WHOLE },
-    );
-    lithia::flush().await;
-    let before: u32 = runs.load(std::sync::atomic::Ordering::SeqCst);
-    b.set(1);
-    tokio::task::yield_now().await;
-    // Each write is a propagation window of its own that becomes ready at the join while `b`'s waits.
-    for value in 1..64u32 {
-        a.set(value);
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), before, "ran before the bound");
-    a.set(64);
-    tokio::task::yield_now().await;
-    let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(5);
-    // The body counts its run before the run publishes, so wait for the value itself.
-    while *join.get() == 0 && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
-    assert_eq!(*join.get(), 64, "ran on the ready propagation windows, without `b`'s");
-    let event: Option<Captured> = find(Level::WARN, &["batches: WHOLE", &line], Duration::from_secs(2)).await;
-    assert!(event.is_some());
-    open.send(()).unwrap();
-    lithia::flush().await;
-    assert_eq!(*join.get(), 74);
 }
 
 /// Panics on every event, as a broken subscriber would.

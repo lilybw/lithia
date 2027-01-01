@@ -40,7 +40,7 @@ each still fails its own model.
 - Models: 159, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
   awaited, and 35 of lifetimes, 22 of them (`MCLast*`) of a node's last emission, each
   with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (156 rows) checks the
-  small models whole and every larger one to a depth bound; the 100 models of the ci tier hold 20.6 million states in
+  small models whole and every larger one to a depth bound; the 100 models of the ci tier hold 20.5 million states in
   all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
