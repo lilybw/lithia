@@ -18,7 +18,7 @@ pub(crate) struct Lifetime {
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
-    /// Handles that bodies captured; readers for the unread-memo warning.
+    /// Handles that bodies captured, which reach the node.
     pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,

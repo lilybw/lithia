@@ -32,10 +32,6 @@ static RERUN_THRESHOLD: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
 #[allow(clippy::disallowed_types)]
 static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
 
-/// Sites already warned about an unread memo.
-#[allow(clippy::disallowed_types)]
-static UNREAD_WARNED: parking_lot::Mutex<BTreeSet<SiteAddress>> = parking_lot::Mutex::new(BTreeSet::new());
-
 /// Rerun counting for the rerun-rate warning (spec §12).
 pub(crate) struct RateWindow {
     start_ms: Millis,
@@ -139,19 +135,6 @@ pub(crate) fn support_released(site: &'static Site) {
         std::sync::atomic::Ordering::Relaxed,
         |count: usize| count.checked_sub(1),
     );
-}
-
-/// Warns once per site about a memo support keeps running though nothing reads it.
-pub(crate) fn unread_memo(site: &'static Site) {
-    let first: bool = UNREAD_WARNED.lock().insert(site_key(site));
-    if first {
-        emit(|| {
-            tracing::warn!(
-                site = %site,
-                "lithia: a memo keeps running though nothing reads it; bind it with `.scoped()` or dispose it"
-            )
-        });
-    }
 }
 
 /// Whether `n` is 1, 10, 100, …

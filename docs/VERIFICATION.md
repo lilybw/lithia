@@ -133,8 +133,8 @@ what lithia does, one pattern each, under its reason:
 - debug builds' invariant checks, the clean-up of a node being freed, and the safety nets for a
   protocol step a panic leaves undrained;
 - internal ids' formatting, and replacements that compute the same value;
-- a `Setter`'s capture hooks, failure records read only while their bit is set, unread-memo checks
-  that find what they would anyway, a run's own waker, and `settled`'s trace pruning and wake-ups.
+- a `Setter`'s capture hooks, failure records read only while their bit is set, a run's own waker, and
+  `settled`'s trace pruning and wake-ups.
 
 The review of 2026-12-21 (a07bcef, cargo-mutants 27.1.0) tested about 2 960 generated faults: 355 were missed,
 340 of them distinct, and 236 timed out, which are hangs the tests catch. New tests caught 139 of the 340, 115

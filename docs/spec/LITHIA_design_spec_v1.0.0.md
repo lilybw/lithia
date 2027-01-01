@@ -1898,7 +1898,6 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | Run panicked (body or async source block) | warn | panic message |
 | Node reran faster than the configured rate | warn | observed rate and threshold |
 | Growth: support holds 1 000, 10 000, … nodes created at one site | warn | the count, and `.scoped()` or `dispose` as the fix |
-| Unread memo: a memo support keeps running though nothing reads it | warn | `.scoped()` or `dispose` as the fix |
 | A cycle cut a writer that holds a value | warn | the writer's site and the written node's, at the head of the chain; for a cut decided as a node is seeded (a creation, a reflow, a rerun), the seeded node |
 | A dropped value or body panicked | warn | panic message |
 | A deferred function panicked | warn | panic message |
@@ -1913,8 +1912,6 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | An operation that counted rises | trace | rises, the nodes their walks visited and the most one visited (10.1) |
 
 Growth. Each site counts the nodes support holds, and warns when the count reaches 1 000, then 10 000, and so on; a let-go lowers it. It names the site of a per-request memo or a per-connection effect that was meant to stop, and of a node that holds itself (10.1).
-
-Unread memo. Once per site, lithia warns where support keeps a node whose value is not `()` and nothing reads it: it has no outside handle, captured handle, child or `changes()` stream left. Support keeps no node that its maker holds, so a node a run made warns only once its maker is gone. It checks when the node's last anchor falls and support keeps it, and when it loses its last child, its last captured handle or its last `changes()` stream. Nodes that may write are exempt, since their writes may be what they are for (Case AT), as are async source blocks and nodes waiting for their last emission. The value's type decides only this warning, never a lifetime.
 
 Rerun rate. Each node counts its run starts, under the scheduling lock its run start holds, in one-second windows and warns once per window when the count passes the threshold; the clock is read as a window opens, every 1 024 runs and once past the threshold, so a window may close up to 1 023 runs late. The threshold is 50 000 runs per second by default, overridden by the `LITHIA_RERUN_RATE` environment variable, read once per process; a value of 0, or one that does not parse as a whole number, leaves the default, without notice. One node driven as fast as `flush` allows reruns about 780 000 times a second on the benchmark's machine (15), so the default flags a node long before it reaches that.
 

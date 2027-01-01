@@ -41,8 +41,6 @@ exclude_re = [
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_returning_tokens$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_returning_tokens$",
     # A failure record is read only while the failed bit is set: clearing it early, late or twice changes no status.
-    # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
-    # on at its end anchor the memo, so a check there finds it read.
     "lifetime/handles\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
     "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Scheduling::unsubscribe$",
     # A run's waker is its own task's, so `will_wake` only skips a clone; the flags `begin_poll` resets are read and

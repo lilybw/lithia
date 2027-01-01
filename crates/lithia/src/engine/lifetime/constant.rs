@@ -124,24 +124,13 @@ fn let_go_of_parents(node: &NodeRef) {
         return;
     };
     for parent in &list {
-        let left_unread: bool = {
-            let mut guard: SchedulingLockGuard<'_> = parent.scheduling().lock();
-            let sched: &mut SchedulingState = &mut guard;
-            for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
-                if !parent.sub_node_is_disposed(edge.sub_node) {
-                    support::edges::parent_edge_lost(
-                        node.lifetime(),
-                        parent.as_node(),
-                        parent.output_of(edge.sub_node),
-                    );
-                }
+        let mut sched: SchedulingLockGuard<'_> = parent.scheduling().lock();
+        for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
+            if !parent.sub_node_is_disposed(edge.sub_node) {
+                support::edges::parent_edge_lost(node.lifetime(), parent.as_node(), parent.output_of(edge.sub_node));
             }
-            sched.subscribers.remove(node.identity().id) && sched.subscribers.is_empty()
-        };
-        // The last reader leaving may leave a memo unread (spec §12).
-        if left_unread {
-            support::counts::check_unread(&**parent);
         }
+        sched.subscribers.remove(node.identity().id);
     }
     support::counts::settle_later(node.clone());
     drops::release_parents(list);

@@ -72,15 +72,6 @@ impl<K: NodeValue> Watched<K> {
         };
         found.map_or(Found::End, Found::Value)
     }
-
-    /// The node watched, if it lives.
-    fn node(&self) -> Option<NodeRef> {
-        match self {
-            Watched::Node(node) => node.upgrade().map(|node: TypedNodeRef<K>| -> NodeRef { node }),
-            Watched::Output(host, _) => host.upgrade(),
-            Watched::Stabilized(stabilized) => stabilized.node.upgrade(),
-        }
-    }
 }
 
 impl<K: NodeValue> StabilizedWatch<K> {
@@ -195,17 +186,6 @@ impl<K: NodeValue> Stream for Changes<K> {
 impl<K: NodeValue> FusedStream for Changes<K> {
     fn is_terminated(&self) -> bool {
         self.inner.is_none()
-    }
-}
-
-impl<K: NodeValue> Drop for Changes<K> {
-    fn drop(&mut self) {
-        // The last stream of a memo may leave it unread (spec §12).
-        if self.inner.take().is_some()
-            && let Some(node) = self.watched.node()
-        {
-            crate::engine::lifetime::support::counts::check_unread(&*node);
-        }
     }
 }
 
