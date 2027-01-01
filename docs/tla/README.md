@@ -1313,44 +1313,44 @@ runtime's shutdown, which fails what it drops as a panic does. No property looks
 
 | Model | What it covers | States |
 | --- | --- | --: |
-| `MCLoadsSupersede` | An output whose load, which may panic, every run emits, under two changes of a parent: one goes on, one is protected and one waits. | 92 528 |
-| `MCLoadsPanics` | The same with a body that may panic in every run, after its emit or before. | 62 781 |
-| `MCLoadsPair` | An output each run gives a value and one it gives a load, and a reader of both, under two changes of a parent. | 351 798 |
-| `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 374 902 |
-| `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 627 680 |
-| `MCLoadsNestedAgain` | The same under two changes, without readers and panics. | 882 035 |
-| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 967 295 |
-| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 257 545 |
-| `MCLoadsOwnRuns` | A derived node whose runs give its own value or a load of it, or panic, under two changes of a parent. | 117 184 |
-| `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 122 008 |
-| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 202 917 |
-| `MCLoadsEqual` | A source node whose block gives its output a value or a load, up to twice in two polls, under one write or load from outside, where each value may equal the one there. | 1 173 932 |
-| `MCLoadsBlock` | A block that emits nothing, whose own value is a load, written, loaded or refreshed meanwhile. | 43 230 |
-| `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 445 905 |
-| `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 261 320 |
-| `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 37 900 |
-| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 768 860 |
-| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 928 581 |
-| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 40 391 |
-| `MCLoadsLastItem` | A parent that changes and is then disposed of, while another one fails the node, recovers or is disposed of too. | 97 958 |
-| `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 5 128 |
-| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 98 041 |
-| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where the output had a value and a panic of the body fails it too. | 109 624 |
-| `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 79 901 |
-| `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 39 762 |
-| `MCLoadsElsewhereAgain` | The same where a later poll of the body drops it, as it emits the output once more. | 56 736 |
-| `MCLoadsElsewhereRerun` | The same in a derived node, whose parent changes while that code runs. | 69 676 |
-| `MCLoadsElsewhereFails` | The code of an output's load emits the host-node's own value, whose parents or body may fail it meanwhile. | 542 222 |
-| `MCLoadsElsewhereOwn` | A source node whose own load may fail, while the code of an output's load emits its own value, and with an output that fails with it. | 69 480 |
+| `MCLoadsSupersede` | An output whose load, which may panic, every run emits, under two changes of a parent: one goes on, one is protected and one waits. | 66 276 |
+| `MCLoadsPanics` | The same with a body that may panic in every run, after its emit or before. | 59 184 |
+| `MCLoadsPair` | An output each run gives a value and one it gives a load, and a reader of both, under two changes of a parent. | 266 970 |
+| `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 57 533 |
+| `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 133 892 |
+| `MCLoadsNestedAgain` | The same under two changes, without readers and panics. | 192 676 |
+| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 67 649 |
+| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 194 777 |
+| `MCLoadsOwnRuns` | A derived node whose runs give its own value or a load of it, or panic, under two changes of a parent. | 95 474 |
+| `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 89 035 |
+| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 202 232 |
+| `MCLoadsEqual` | A source node whose block gives its output a value or a load, up to twice in two polls, under one write or load from outside, where each value may equal the one there. | 722 102 |
+| `MCLoadsBlock` | A block that emits nothing, whose own value is a load, written, loaded or refreshed meanwhile. | 47 540 |
+| `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 451 668 |
+| `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 309 186 |
+| `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 44 242 |
+| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 398 676 |
+| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 494 283 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 29 533 |
+| `MCLoadsLastItem` | A parent that changes and is then disposed of, while another one fails the node, recovers or is disposed of too. | 71 927 |
+| `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 2 668 |
+| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 95 126 |
+| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where the output had a value and a panic of the body fails it too. | 100 104 |
+| `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 16 345 |
+| `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 22 383 |
+| `MCLoadsElsewhereAgain` | The same where a later poll of the body drops it, as it emits the output once more. | 12 912 |
+| `MCLoadsElsewhereRerun` | The same in a derived node, whose parent changes while that code runs. | 28 509 |
+| `MCLoadsElsewhereFails` | The code of an output's load emits the host-node's own value, whose parents or body may fail it meanwhile. | 181 416 |
+| `MCLoadsElsewhereOwn` | A source node whose own load may fail, while the code of an output's load emits its own value, and with an output that fails with it. | 31 483 |
 | `MCLoadsEqualFails` | An output with `resilience: NONE` whose first value may equal what it holds from `init`, and a parent that fails the node. | 10 322 |
-| `MCLoadsEqualDispose` | A source node disposed of in a poll that gave its output a value that may equal the one there. | 37 309 |
-| `MCLoadsUnstarted` | A load that a block handed over for its output as the node was made, which is written, loaded or disposed of before the block has run. | 262 485 |
+| `MCLoadsEqualDispose` | A source node disposed of in a poll that gave its output a value that may equal the one there. | 39 600 |
+| `MCLoadsUnstarted` | A load that a block handed over for its output as the node was made, which is written, loaded or disposed of before the block has run. | 246 378 |
 | `MCLoadProgress` | A value, two loads and one that never resolves, under changes that never stop. | 7 380 |
 | `MCLoadProgressTwice` | Two loads a run for one output. | 155 |
 | `MCLoadProgressSuspend` | A body that emits a value and two loads, one of which never resolves, and is then suspended for ever. | 325 |
 | `MCLoadProgressItems` | A load whose code emits a value and then awaits for ever, beside one that lands. | 1 777 |
-| `MCLoadCycle` | Two bodies that each load what the other reads, under two writes from outside. | 169 |
-| `MCLoadCycleHanded` | Two bodies whose outputs await what they were handed, each output's reader writing what the other body reads. | 4 587 |
+| `MCLoadCycle` | Two bodies that each load what the other reads, under two writes from outside. | 101 |
+| `MCLoadCycleHanded` | Two bodies whose outputs await what they were handed, each output's reader writing what the other body reads. | 1 051 |
 
 Undoing each rule (`tla_fault_injection.py`):
 
