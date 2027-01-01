@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::NodeValue;
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::exec::fast_path::BackToBackRuns;
 use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, BlockHeldInPlace};
@@ -25,7 +25,6 @@ use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::Key;
-use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::load::DroppedLoads;
@@ -38,6 +37,7 @@ use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::run::control::RunControl;
+use crate::engine::run::emit::{self, Write, Written};
 use crate::engine::run::load::UnstartedLoad;
 
 /// The record of any node: what every node shares, a field per domain, then one field per part of `node!`'s syntax and
@@ -247,13 +247,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     );
     /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
-    /// A copy of its current comparator, for a value that arrives once the body has run.
-    fn own_comparator(&self) -> RunComparator;
-    /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
-    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
-    /// Lands `next`, compared so, as an item, under the write lock; its stamp if it changed the value, and what it
-    /// displaced, to drop after the lock.
-    fn land_own(&self, next: AnyValue, comparison: Comparison) -> (Option<Stamp>, DisplacedOwn);
+    /// Writes `value`, emitted or loaded for its own value, as `write` says (spec §6.4).
+    fn write_own(&self, write: &Write<'_>, value: AnyValue) -> Option<Written>;
     /// Drops its own value.
     fn release_own_value(&self);
     /// Stops the code and drops it: a block's lease ends.
@@ -516,29 +511,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         &self.body
     }
 
-    fn own_comparator(&self) -> RunComparator {
-        std::rc::Rc::new(self.body.comparator())
-    }
-
-    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison {
-        let Some(next) = next.downcast_ref::<Body::Value>() else {
-            panic!("lithia: an emit of a node's own value has the wrong type");
-        };
-        let Some(equals) = equals.downcast_ref::<Option<Equals<Body::Value>>>() else {
-            unreachable!("lithia: a run compares its node's values with another node's comparator");
-        };
-        compare(self, self.body.value(), None, next, equals.as_ref())
-    }
-
-    fn land_own(&self, next: AnyValue, comparison: Comparison) -> (Option<Stamp>, DisplacedOwn) {
-        // The emit made its box, and nothing else holds it.
-        let Some(next) = next.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
-            unreachable!("lithia: an emitted value compared, and shared before it landed");
-        };
-        let mut displaced: Displaced<Body::Value> = Displaced::default();
-        let stamp: Option<Stamp> = land(self, self.body.value(), next, comparison, &mut displaced)
-            .map(|(stamp, _): (Stamp, SubNodeSet)| stamp);
-        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
+    fn write_own(&self, write: &Write<'_>, value: AnyValue) -> Option<Written> {
+        emit::write_own(self, self.body.value(), self.body.comparator(), write, value)
     }
 
     fn release_own_value(&self) {

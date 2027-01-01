@@ -1176,18 +1176,18 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops "
         "itself (spec §3.6, §8)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
-        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
+        "crates/lithia/src/engine/run/emit.rs",
+        "    displaced.release(runtime);\n    Some(written)\n",
+        "    node.scheduling().current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
+        "    displaced.release(runtime);\n    Some(written)\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     FaultInjectionTest(
         "O3", "An emit of a node's own value not compared by the node's `equals`, as a returned value is (spec §3.6, §6.4)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        compare(self, self.body.value(), None, next, equals.as_ref())\n",
-        "        let _ = equals;\n"
-        "        compare(self, self.body.value(), None, next, None)\n",
+        "crates/lithia/src/engine/run/emit.rs",
+        "            compare(node, cell, None, value, equals.as_ref())\n",
+        "            let _ = &equals;\n"
+        "            compare(node, cell, None, value, None)\n",
         "edge", "a_node_emit_equal_to_the_value_changes_nothing",
     ),
     FaultInjectionTest(

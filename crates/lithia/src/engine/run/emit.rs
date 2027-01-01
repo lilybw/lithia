@@ -14,7 +14,7 @@ use crate::api::options::Equals;
 use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
 use crate::engine::graph::keyed::LoadExpression;
-use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
+use crate::engine::graph::landing::{Comparison, Displaced, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
@@ -66,9 +66,8 @@ impl RunOfBody {
 /// Where the emits of a body being polled or called go; an emit takes a copy before any comparator runs.
 #[derive(Clone)]
 enum EmitTarget {
-    /// A run of a node: each emit commits to it, unless the run was superseded; those of its own value are compared by
-    /// `own_value`, the run's comparator, or by the node's where the code of `load` emits it (spec §3.6).
-    Run { node: NodeRef, run: Arc<RunControl>, own_value: Option<RunComparator>, load: Option<Arc<Load>> },
+    /// A run of a node: each emit commits to it, unless the run was superseded (spec §3.6).
+    Run { node: NodeRef, run: Arc<RunControl>, load: Option<Arc<Load>> },
     /// A source host-node's body run at its creation, before the node exists: emits land in its outputs' cells, and
     /// those of its own value in `own`, where the body emits it.
     Creation { outputs: OutputCells, own: Option<Arc<dyn AnyOutput>> },
@@ -114,20 +113,14 @@ fn with_innermost<R>(f: impl FnOnce(&mut DirectedEmits) -> R) -> Option<R> {
 pub(crate) struct EmitCollector(PhantomData<*const ()>);
 
 impl EmitCollector {
-    /// Directs to `node` the emits of its run `run`, which name it as `written_in`; those of its own value are compared by
-    /// `own_value`.
-    pub(crate) fn run(
-        node: NodeRef,
-        run: Arc<RunControl>,
-        written_in: RunOfBody,
-        own_value: Option<RunComparator>,
-    ) -> EmitCollector {
-        EmitCollector::enter(written_in, EmitTarget::Run { node, run, own_value, load: None })
+    /// Directs to `node` the emits of its run `run`, which name it as `written_in`.
+    pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, written_in: RunOfBody) -> EmitCollector {
+        EmitCollector::enter(written_in, EmitTarget::Run { node, run, load: None })
     }
 
     /// Directs to `node` the emits in the code of `load`, which its run `run` handed over.
     pub(crate) fn load(node: NodeRef, run: Arc<RunControl>, written_in: RunOfBody, load: Arc<Load>) -> EmitCollector {
-        EmitCollector::enter(written_in, EmitTarget::Run { node, run, own_value: None, load: Some(load) })
+        EmitCollector::enter(written_in, EmitTarget::Run { node, run, load: Some(load) })
     }
 
     /// Directs the emits of the creation run of a source node made at `site` to its outputs' cells, `outputs`, and those
@@ -227,10 +220,10 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 #[track_caller]
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
-        EmitTarget::Run { node, run, own_value, load } => {
+        EmitTarget::Run { node, run, load } => {
             with_innermost(|body: &mut DirectedEmits| body.polled.own_value |= output.is_none());
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, load.as_ref(), output), output };
-            if let Some(Written { landed, next, .. }) = write_value(&node, &write, value, own_value) {
+            if let Some(Written { landed, next, .. }) = write_value(&node, &write, value) {
                 with_innermost(|body: &mut DirectedEmits| {
                     body.polled.newest = body.polled.newest.max(landed.unwrap_or_default());
                     body.polled.next.extend(next.map(|task: Box<LoadTask>| *task));
@@ -523,82 +516,89 @@ fn write_item<Item, Compared, Landed>(
     landed
 }
 
-/// What a write displaced, dropped once the write lock is released: an output's value, or all a node's own did.
-enum LeftBehind {
-    Output(Option<AnyValue>, DroppedLoads),
-    Own(DisplacedOwn, DroppedLoads),
-}
-
-/// Writes `value` as `write` says, the node's own compared by `equals` or else by the node's comparator; what it did, or
-/// `None` where it was refused (spec §3.6, §6.4).
-pub(crate) fn write_value(
-    node: &NodeRef,
-    write: &Write<'_>,
-    value: AnyValue,
-    equals: Option<RunComparator>,
-) -> Option<Written> {
-    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
-    let mut item: Option<AnyValue> = Some(value);
-    let written: Option<(Written, LeftBehind)> = match write.output {
-        Some(index) => {
-            let cell: &Arc<dyn AnyOutput> = &node.outputs()[index as usize];
-            write_item(
-                node.as_node(),
-                write,
-                &mut item,
-                |value: &AnyValue| -> bool { cell.differs_any(value) },
-                |value: AnyValue, differs: bool, EffectOnState { state, dropped, next }: EffectOnState| {
-                    let (landed, left): (Option<Stamp>, Option<AnyValue>) = if differs {
-                        let stamp = || -> Stamp { stamp_version(node.as_node(), &[SubNode::part_at(index)]) };
-                        let (stamp, previous): (Stamp, Option<AnyValue>) = cell.land_any(value, &stamp);
-                        (Some(stamp), previous)
-                    } else {
-                        (None, Some(value))
-                    };
-                    (Written { landed, state, next, ..Written::default() }, LeftBehind::Output(left, dropped))
-                },
-            )
-        }
-        None => {
-            // Kept until the write lock is released: it may be the last copy, where a refresh replaces it meanwhile.
-            let equals: RunComparator = equals.unwrap_or_else(|| node.own_comparator());
-            write_item(
-                node.as_node(),
-                write,
-                &mut item,
-                |value: &AnyValue| -> Comparison { node.compare_own(value, &equals) },
-                |value: AnyValue, comparison: Comparison, EffectOnState { state, dropped, next }: EffectOnState| {
-                    let (landed, displaced): (Option<Stamp>, DisplacedOwn) = node.land_own(value, comparison);
-                    (Written { landed, state, next, ..Written::default() }, LeftBehind::Own(displaced, dropped))
-                },
-            )
-        }
+/// Writes `value` as `write` says; what it did, or `None` where it was refused (spec §3.6, §6.4).
+pub(crate) fn write_value(node: &NodeRef, write: &Write<'_>, value: AnyValue) -> Option<Written> {
+    let Some(index) = write.output else {
+        return node.write_own(write, value);
     };
-    let Some((written, left)) = written else {
+    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
+    let cell: &Arc<dyn AnyOutput> = &node.outputs()[index as usize];
+    let mut item: Option<AnyValue> = Some(value);
+    let written: Option<(Written, Option<AnyValue>, DroppedLoads)> = write_item(
+        node.as_node(),
+        write,
+        &mut item,
+        |value: &AnyValue| -> bool { cell.differs_any(value) },
+        |value: AnyValue, differs: bool, EffectOnState { state, dropped, next }: EffectOnState| {
+            let (landed, left): (Option<Stamp>, Option<AnyValue>) = if differs {
+                let stamp = || -> Stamp { stamp_version(node.as_node(), &[SubNode::part_at(index)]) };
+                let (stamp, previous): (Stamp, Option<AnyValue>) = cell.land_any(value, &stamp);
+                (Some(stamp), previous)
+            } else {
+                (None, Some(value))
+            };
+            (Written { landed, state, next, ..Written::default() }, left, dropped)
+        },
+    );
+    let Some((written, left, dropped)) = written else {
         // Refused, so nothing took it.
         crate::engine::lifetime::drops::drop_later(item, runtime);
         return None;
     };
     // Its streams are woken with no lock of the node held (spec §11.4 step 1).
-    match (left, write.output.map(|index: u32| &node.outputs()[index as usize])) {
-        (LeftBehind::Output(value, dropped), Some(cell)) => {
-            if let Some(value) = value {
-                cell.drop_displaced(value, runtime);
-            }
-            dropped.wake();
-            if written.landed.is_some() {
-                cell.notify();
-            }
-        }
-        (LeftBehind::Own(displaced, dropped), _) => {
-            if written.landed.is_some() {
-                node.visible_state().notify_changes();
-            }
-            displaced(runtime);
-            dropped.wake();
-        }
-        (LeftBehind::Output(..), None) => unreachable!("lithia: an output's value left by a write of a node's own"),
+    if let Some(left) = left {
+        cell.drop_displaced(left, runtime);
     }
+    dropped.wake();
+    if written.landed.is_some() {
+        cell.notify();
+    }
+    Some(written)
+}
+
+/// Writes `value` to `node`'s own value, `cell`, as `write` says, compared by its comparator as it is now, `equals`; what
+/// it did, or `None` where it was refused (spec §3.6, §6.4).
+pub(crate) fn write_own<K: NodeValue>(
+    node: &dyn AnyNode,
+    cell: &ValueCell<K>,
+    equals: Option<Equals<K>>,
+    write: &Write<'_>,
+    value: AnyValue,
+) -> Option<Written> {
+    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
+    let mut displaced: Displaced<K> = Displaced::default();
+    let mut item: Option<AnyValue> = Some(value);
+    let written: Option<Written> = write_item(
+        node,
+        write,
+        &mut item,
+        |value: &AnyValue| -> Comparison {
+            let Some(value) = value.downcast_ref::<K>() else {
+                panic!("lithia: an emit of a node's own value has the wrong type");
+            };
+            compare(node, cell, None, value, equals.as_ref())
+        },
+        |value: AnyValue, comparison: Comparison, EffectOnState { state, dropped, next }: EffectOnState| {
+            // The emit made its box, and nothing else holds it.
+            let Some(value) = value.downcast::<K>().ok().and_then(Arc::into_inner) else {
+                unreachable!("lithia: an emitted value compared, and shared before it landed");
+            };
+            displaced.dropped_loads = dropped;
+            let landed: Option<Stamp> =
+                land(node, cell, value, comparison, &mut displaced).map(|(stamp, _): (Stamp, SubNodeSet)| stamp);
+            Written { landed, state, next, ..Written::default() }
+        },
+    );
+    let Some(written) = written else {
+        // Refused, so nothing took it.
+        crate::engine::lifetime::drops::drop_later(item, runtime);
+        return None;
+    };
+    // Its streams are woken with no lock of the node held (spec §11.4 step 1).
+    if written.landed.is_some() {
+        node.visible_state().notify_changes();
+    }
+    displaced.release(runtime);
     Some(written)
 }
 

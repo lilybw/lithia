@@ -11,13 +11,11 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use crate::NodeValue;
-use crate::api::options::Equals;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::{BackToBackRuns, RuntimeKey};
 use crate::engine::graph::async_block::BlockCode;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, RunId, Stamp};
-use crate::engine::graph::landing::RunComparator;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef, SyncFn, TypedNodeRef, WeakNodeRef, typed};
 use crate::engine::graph::parts::{StartedCode, StartedRun};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
@@ -31,7 +29,6 @@ use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, returned};
 use crate::engine::run::limit::TimeForLastEmission;
 use crate::engine::run::load::{HandedOver, UnstartedLoad, hand_over, start_tasks};
-use crate::engine::value_cell::ValueCell;
 use crate::engine::{context, protocol};
 use crate::testing::run_tasks::RunTaskReference;
 
@@ -72,8 +69,6 @@ pub(crate) struct RunFuture<K: NodeValue> {
     /// Entered around every poll, so no poll clones the run's control; its target holds it.
     pub(super) frame: Frame,
     pub(super) state: RunState<K>,
-    /// The comparator the node had when the run started, which its items are compared with (spec §10.1).
-    pub(super) equals: Option<Equals<K>>,
     /// Whether the body emits (spec §3.6).
     pub(super) emits: bool,
     pub(super) time: TimeForLastEmission,
@@ -121,7 +116,6 @@ impl<K: NodeValue> RunFuture<K> {
             runtime: crate::engine::exec::fast_path::runtime_key(identity.runtime()),
             frame: Frame::new(BatchTarget::Run(control)),
             state: RunState::Init,
-            equals: None,
             emits: false,
             time: TimeForLastEmission::default(),
         }
@@ -161,7 +155,7 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>, work: &mut AfterUnlock) -> (Poll<()>, PropagationWindowTokens) {
-        let RunFuture { frame, state, equals, emits, time, .. } = self;
+        let RunFuture { frame, state, emits, time, .. } = self;
         if matches!(state, RunState::Done) {
             return (Poll::Ready(()), PropagationWindowTokens::new());
         }
@@ -189,7 +183,6 @@ impl<K: NodeValue> RunFuture<K> {
                 stop(state, control);
                 return (Poll::Ready(()), closes);
             };
-            *equals = started.equals;
             // The bodies' futures are boxed already.
             let prepared: Result<(RunState<K>, bool), PanicPayload> = context::entered(frame, || {
                 catch_unwind(AssertUnwindSafe(|| match started.code {
@@ -229,7 +222,7 @@ impl<K: NodeValue> RunFuture<K> {
 
         let since: Stamp = ids::now();
         let (mut polled, mut emits): (Result<PollOutcome, PanicPayload>, PolledEmits) =
-            poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits), || match &mut *state {
+            poll_body(frame, node, &typed_node, control, *emits, || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
                 RunState::Init | RunState::HandsOver(_) | RunState::Done => Poll::Ready(None),
@@ -305,22 +298,19 @@ fn end_poll(
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
-/// with, compared with `equals`; returns how the poll ended, and what it emitted (spec §3.6, §9.1).
+/// with; returns how the poll ended, and what it emitted (spec §3.6, §9.1).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
-    value_cell: &ValueCell<K>,
+    typed_node: &TypedNodeRef<K>,
     control: &Arc<RunControl>,
-    (equals, emits): (Option<&Equals<K>>, bool),
+    emits: bool,
     poll: impl FnOnce() -> BodyPoll<K>,
 ) -> (Result<PollOutcome, PanicPayload>, PolledEmits) {
     context::entered(frame, || {
-        // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
-        // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
-        let sink: Option<EmitCollector> = emits.then(|| {
-            let own_value: RunComparator = std::rc::Rc::new(equals.cloned());
-            EmitCollector::run(node.clone(), control.clone(), RunOfBody::of(node.as_node(), control), Some(own_value))
-        });
+        // A body's emits are writes, each committed as it is made (spec §3.6, §3.7 rule 2, §6.1).
+        let sink: Option<EmitCollector> =
+            emits.then(|| EmitCollector::run(node.clone(), control.clone(), RunOfBody::of(node.as_node(), control)));
         let polled: Result<BodyPoll<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
@@ -330,7 +320,8 @@ fn poll_body<K: NodeValue>(
         let outcome: Result<PollOutcome, PanicPayload> = match polled {
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
-                let written = || returned(node, value_cell, control, value, equals);
+                // Compared, as an emit is, by the node's comparator as it is now (spec §10.1).
+                let written = || returned(node, typed_node.value(), control, value, typed_node.comparator().as_ref());
                 match catch_unwind(AssertUnwindSafe(written)) {
                     Ok(stamp) => {
                         emits.newest = emits.newest.max(stamp);

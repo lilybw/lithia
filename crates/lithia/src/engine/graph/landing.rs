@@ -63,12 +63,6 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
-/// What an emit of a node's own value displaced, of any value type; called to drop it once the write lock is released.
-pub(crate) type DisplacedOwn = Box<dyn FnOnce(Option<&Handle>)>;
-
-/// The comparator a run took as it started, an `Option<Equals<K>>`, for the emits of a node of any value type `K`.
-pub(crate) type RunComparator = std::rc::Rc<dyn std::any::Any>;
-
 /// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
 /// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
 const IN_PLACE_LIMIT: usize = 1024;

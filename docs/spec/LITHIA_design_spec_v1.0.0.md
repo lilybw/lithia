@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-31 · Lily
+2027-01-01 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
@@ -1664,7 +1664,7 @@ The lookup then compares the creation's change detectors against the node's inpu
 
 A reclaimed node keeps its `NodeId`, subscribers, handles and value: a handle taken before a refresh follows the refreshed node. A comparator cannot be compared, so the node takes the reclaiming creation's `equals`; `init` applies only before a first run, so a reclaimed node keeps its value (Case BN). Reclaiming requires the same parents because a reclaimed node keeps its `NodeId`, and with parents whose ids are smaller than its own, `NodeId` order stays topological (5.1); rewiring to a parent with a larger id would need a dynamic topological order (16). It requires the same edges because each is an entry in the subscribers of the sub-node it reads, which a refresh would have to relink: a dependency moved to another output of one host-node makes a new node.
 
-A derived node's run under way when the node is refreshed finishes with the body and the comparator it started with, as each run takes both together when it starts (11.4 step 1); the rerun the refresh records, or the held-back run that takes its place (Case BR), runs the new ones. An async source block's running block stops instead, and the node shows what it did until the new block decides (8, Case BH). A reclaim that leaves the node as it is still hands it the creation's comparator, which its next run compares with.
+A derived node's run under way when the node is refreshed finishes with the body it started with; the rerun the refresh records, or the held-back run that takes its place (Case BR), runs the new one. An async source block's running block stops instead, and the node shows what it did until the new block decides (8, Case BH). A reclaim that leaves the node as it is still hands it the creation's comparator. Every item is compared with the comparator the node has as it is written, so a run under way compares what it emits and returns from then on with the new one.
 
 Creator order (7.2) applies to keyed nodes too: a keyed child on its creator's parent does not run on the new input until its creator's run has reclaimed it, refreshed if need be, or let go of it. A refreshed node whose held-back run is still due runs its new body in that run, so it runs once (Case BR). An async source block runs once whatever seeds it: one that has started, for the seed an earlier run of the creator left, by the time the creator's run delivers the refresh is not started again, and that propagation window waits for the item of the run under way as for a change the run absorbed (7.2).
 

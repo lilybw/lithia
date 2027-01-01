@@ -305,7 +305,7 @@ impl LoadTask {
     fn land(&self, node: &NodeRef, value: Option<AnyValue>) -> Option<Written> {
         let Some(value) = value else { return self.write().ends_without_value(node.as_node(), None) };
         // The value's comparator is the user's code, whose panic fails the node as the load's own does.
-        match catch_unwind(AssertUnwindSafe(|| write_value(node, &self.write(), value, None))) {
+        match catch_unwind(AssertUnwindSafe(|| write_value(node, &self.write(), value))) {
             Ok(written) => written,
             Err(panic) => self.fail(node, panic_message(&*panic)),
         }
