@@ -1438,7 +1438,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "E106", "A Pending that a failure hid shows once the first step of the load awaited since has ended", "OutputLoads.tla",
         "EXCEPT !.held = held, !.showable = FALSE]",
         "EXCEPT !.held = held]",
-        "MCLoadsParents", "FirstStepShows",
+        "MCLoadsFailWithHost", "FirstStepShows",
     ),
     SpecFaultInjectionTest(
         "E107", "A landing that ends a failure leaves the node Pending where a later write is to come", "OutputLoads.tla",
