@@ -18,7 +18,7 @@ use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name};
 use lithia_parsing::site::Naming;
-use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
+use lithia_parsing::syntax::{ExitScan, OwnExpressions, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
 use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{Analysis, analyse_block};
@@ -729,7 +729,7 @@ pub(super) fn expand_source_host(
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     // No body yields, as the derived and async forms check too (spec §4.6).
-    refuse_yield(|scan: &mut YieldScan| scan.visit_block(block))?;
+    refuse_yield(|scan: &mut OwnExpressions<'_>| scan.visit_block(block))?;
     let scan: EmitScan = EmitScan::of_block(block);
     let mut body: syn::Block = block.clone();
     let options: &TokenStream = &chains.creation;
