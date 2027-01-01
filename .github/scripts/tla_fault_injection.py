@@ -73,9 +73,7 @@ class DisabledPart:
 
 
 # Empty unless a spec is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = [
-    DisabledPart(part="Lifetimes.tla", reason="the end of a node is being made final"),
-]
+DISABLED: list[DisabledPart] = []
 
 
 def lines(*parts: str) -> str:
@@ -700,9 +698,9 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLastChain", "HeldIsSupported",
     ),
     SpecFaultInjectionTest(
-        "L41", "A fall reads the count that decides only once its node shows itself let go of", "Lifetimes.tla",
+        "L41", "A fall ends its node by the count it reads then, not by the crossing that began it", "Lifetimes.tla",
         r"IsLetGoOf(t, x) == HasLock(t, x) /\ x[1] \notin ghost /\ ~Keep(x[1])",
-        r"IsLetGoOf(t, x) == HasLock(t, x) /\ x[1] \notin ghost /\ (locked[x[1]] = t \/ ~Keep(x[1]))",
+        r"IsLetGoOf(t, x) == HasLock(t, x) /\ x[1] \notin ghost /\ (x[2] = -1 \/ ~Keep(x[1]))",
         "MCTakenAsItEnds", "EndsUnreached",
     ),
     SpecFaultInjectionTest(
@@ -725,7 +723,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L46", "Settling a node that something reaches again lifts its last emission", "Lifetimes.tla",
         r"THEN oneMore \cup {n} ELSE oneMore \ {n}", r"THEN oneMore \cup {n} ELSE oneMore",
-        "MCLastRun", "EndsUnreached",
+        "MCLastRun", "Acyclic",
     ),
     SpecFaultInjectionTest(
         "L47", "An emission is not the last while another run or load may still bring one", "Lifetimes.tla",
@@ -745,7 +743,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L52", "A scoped node's run stops as its last handle goes", "Lifetimes.tla",
         r"AskedToGo == scoped \cap Body", r"AskedToGo == {}",
-        "MCLastScoped", "ScopedRunIsCancelled",
+        "MCLastScoped", "LastChangeSeen",
     ),
     SpecFaultInjectionTest(
         "L53", "Support lets go of a replaced node", "Lifetimes.tla",
@@ -789,17 +787,17 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "L66", "A replaced node at work counts an edge into itself until its work ends", "Lifetimes.tla",
         r"SupportsItself(n) == n \in atwork \cap replaced",
         r"SupportsItself(n) == FALSE /\ n \in atwork \cap replaced",
-        "MCWrittenAsReplaced", "EndsUnreached",
+        "MCWrittenAsReplaced", "HeldIsSupported",
     ),
     SpecFaultInjectionTest(
         "L67", "A node disposed of at work supports what its body writes until that is dropped", "Lifetimes.tla",
         r"TakeBack(t, OutE(n) \ Written(n), xr,", r"TakeBack(t, OutE(n), xr,",
-        "MCWrittenAsDisposed", "EndsUnreached",
+        "MCWrittenAsDisposed", "CountsMatch",
     ),
     SpecFaultInjectionTest(
         "L68", "A handle stops at no node that shows itself let go of", "Lifetimes.tla",
         r"InLine(n) == n \in supd \ oneMore", r"InLine(n) == n \notin oneMore",
-        "MCTakenAsItEnds", "EndsUnreached",
+        "MCTakenAsItEnds", "HeldIsSupported",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(

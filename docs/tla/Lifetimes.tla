@@ -797,12 +797,13 @@ CountsMatch ==
                      + Cardinality({w \in GoingOn : n \in Targets[w] \ scoped})
 \* Once lithia has nothing left to do, a node that has not ended is one that something reaches, or that is at work.
 StateFollows == Quiescent => \A n \in live \ ghost : Want(n) \/ n \in oneMore
-\* What a handle in someone's hands reaches, or a body that may still run writes: one at work, or one that goes on after
-\* its node has ended.
+\* What a handle in someone's hands reaches, or a body that may still run: what it writes, be it at work or going on after
+\* its node has ended, and its own node where that was replaced, which does as one with a handle would.
 InHand == {n \in Vis \ ghost : Total(hold, n) > 0}
 MayRun(w) == w \in GoingOn \/ (w \in atwork \cap Body /\ BodyRuns(w))
 WrittenByARun == UNION {Written(w) : w \in {u \in live : MayRun(u)}}
-FedFromOutside == SupportedBy(InHand, WrittenByARun \ BlockedBy(InHand))
+RunsOn == {w \in replaced \ ghost : MayRun(w)}
+FedFromOutside == SupportedBy(InHand, (WrittenByARun \cup RunsOn) \ BlockedBy(InHand))
 \* That isn't to end with its next emission, nor let go of.
 HeldIsSupported == FedFromOutside \subseteq supd \ oneMore
 \* Once lithia has nothing left to do, the nodes that haven't ended are those an anchor reaches, and what a cycle holds.

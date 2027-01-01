@@ -981,7 +981,7 @@ Values and the order of runs are `Scheduling.tla`'s.
 | --- | --- |
 | `CountsExact`, `CountsMatch`, `StateFollows` | Every anchor count is the number of outside handles; every count is its anchor plus its edges from supported nodes whenever no lock is held; at rest a node that has not ended is reached, or on its last emission. |
 | `RefsHeld`, `GenerationsExact` | What a living node or a running body refers to lives; a node is in the generation of the maker it names, and only there. |
-| `HeldIsSupported`, `EndsUnreached` | What a handle in someone's hands reaches, or a body that may still run writes, is supported and not marked to end, and doesn't end, unless it is disposed of. |
+| `HeldIsSupported`, `EndsUnreached` | What a handle in someone's hands reaches, or a body that may still run writes, is supported and not marked to end, and doesn't end, unless it is disposed of. A replaced node at work is as one with a handle. |
 | `SupportHolds`, `SupportExact` | At rest support holds what an anchor reaches, and the nodes that have not ended are those, and what a cycle holds. |
 | `GhostsReleased`, `DisposalRerunsNobody` | A node that has ended or was disposed of holds nothing, and support doesn't hold it; disposing of one puts nobody to work. |
 | `Progress`, `Acyclic` | lithia comes to rest ([Termination without fairness](#termination-without-fairness)). |
@@ -1068,15 +1068,15 @@ Undoing each rule (`tla_fault_injection.py`):
 | --- | --- | --- |
 | A keyed node a maker's run releases gives back the maker's edge (L4) | `MCKeyed` | `CountsMatch` |
 | A handle stops at no node on its last emission (L40) | `MCLastChain` | `HeldIsSupported` |
-| A fall reads the count that decides only once its node shows itself let go of (L41) | `MCTakenAsItEnds` | `EndsUnreached` |
+| A fall ends its node by the count it reads then, not by the crossing that began it (L41) | `MCTakenAsItEnds` | `EndsUnreached` |
 | A node ends once, whatever settles it after (L43) | `MCDisposal` | `CountsMatch` |
 | What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `SupportHolds` |
 | A node at work is kept for its last emission (L45) | `MCLastChain` | `WorkIsNotCutShort` |
-| Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `EndsUnreached` |
+| Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `Acyclic` |
 | An emission is not the last while another run or load may still bring one (L47) | `MCLastRun` | `LastRunStarts` |
 | A run that hangs is ended by the limit (L50) | `MCLastForeverBelow` | `UnreachedIsCulled` |
 | A scoped node's readers are settled as it blocks them (L51) | `MCLastPriceRates` | `GoneInTheEnd` |
-| A scoped node's run stops as its last handle goes (L52) | `MCLastScoped` | `ScopedRunIsCancelled` |
+| A scoped node's run stops as its last handle goes (L52) | `MCLastScoped` | `LastChangeSeen` |
 | Support lets go of a replaced node (L53) | `MCLastKeyedMade` | `ReplacedIsLetGo` |
 | A replaced node that nothing holds starts no run (L54) | `MCLastRunMaker` | `CancelledStartsNoRun` |
 | A replaced node that a reader holds starts its run (L55) | `MCLastRunReplaced` | `DeclineOnlyWhereAsked` |
@@ -1084,9 +1084,9 @@ Undoing each rule (`tla_fault_injection.py`):
 | Scoping a node takes it out of its maker's generation (L61) | `MCGeneration` | `GenerationsExact` |
 | A node ends once its last emission is delivered (L62) | `MCLastChain` | `OneEnds` |
 | A maker's run takes back no node that is over (L63) | `MCLastKeyedMade` | `KeyFindsNoneThatIsOver` |
-| A replaced node at work counts an edge into itself until its work ends (L66) | `MCWrittenAsReplaced` | `EndsUnreached` |
-| A node disposed of at work supports what its body writes until that is dropped (L67) | `MCWrittenAsDisposed` | `EndsUnreached` |
-| A handle stops at no node that shows itself let go of (L68) | `MCTakenAsItEnds` | `EndsUnreached` |
+| A replaced node at work counts an edge into itself until its work ends (L66) | `MCWrittenAsReplaced` | `HeldIsSupported` |
+| A node disposed of at work supports what its body writes until that is dropped (L67) | `MCWrittenAsDisposed` | `CountsMatch` |
+| A handle stops at no node that shows itself let go of (L68) | `MCTakenAsItEnds` | `HeldIsSupported` |
 
 Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or
 have a key; a load that hangs until the limit; the source that an async block holds until it ends; a write as a body's
