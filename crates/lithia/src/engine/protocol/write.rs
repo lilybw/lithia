@@ -163,9 +163,7 @@ impl<K: NodeValue> ValueLocation<K> {
             if self.visible_state().is_ghost() {
                 return Err(DisposedError);
             }
-            let Some(current) = self.cell().load() else {
-                return Err(DisposedError);
-            };
+            let current: Ref<K> = self.cell().load().expect("a node that is not disposed of has a value");
             next = Some(if guarded {
                 let _guard: ClosureGuard = ClosureGuard::enter();
                 compute(&current)

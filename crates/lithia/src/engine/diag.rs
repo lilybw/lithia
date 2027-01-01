@@ -3,12 +3,10 @@
 
 //! Diagnostics through `tracing` (spec §12).
 
-use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 use crate::Site;
-use crate::api::site::SiteAddress;
 use crate::engine::graph::ids::RunId;
 
 /// Milliseconds since the first diagnostic that needed the time.
@@ -31,10 +29,6 @@ static RERUN_THRESHOLD: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
 
 #[allow(clippy::disallowed_types)]
 static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-
-/// Sites already warned about an unread memo.
-#[allow(clippy::disallowed_types)]
-static UNREAD_WARNED: parking_lot::Mutex<BTreeSet<SiteAddress>> = parking_lot::Mutex::new(BTreeSet::new());
 
 /// Rerun counting for the rerun-rate warning (spec §12).
 pub(crate) struct RateWindow {
@@ -84,11 +78,6 @@ fn emit(event: impl FnOnce()) {
 
 fn millis() -> Millis {
     START.elapsed().as_millis() as Millis
-}
-
-/// Identifies a site by its address; every site is a `static`.
-fn site_key(site: &'static Site) -> SiteAddress {
-    std::ptr::from_ref(site).addr()
 }
 
 /// Warns that a node reran faster than the threshold; `observed` runs in its window so far.
@@ -141,19 +130,6 @@ pub(crate) fn support_released(site: &'static Site) {
     );
 }
 
-/// Warns once per site about a memo support keeps running though nothing reads it.
-pub(crate) fn unread_memo(site: &'static Site) {
-    let first: bool = UNREAD_WARNED.lock().insert(site_key(site));
-    if first {
-        emit(|| {
-            tracing::warn!(
-                site = %site,
-                "lithia: a memo keeps running though nothing reads it; bind it with `.scoped()` or dispose it"
-            )
-        });
-    }
-}
-
 /// Whether `n` is 1, 10, 100, …
 fn power_of_ten(mut n: usize) -> bool {
     while n >= 10 && n.is_multiple_of(10) {
@@ -167,7 +143,6 @@ pub(crate) enum DiagnosticAfterUnlock {
     Cut { writer: &'static Site, is_effect: bool, written: Option<&'static Site> },
     ParentsFailed { site: &'static Site, parent: String },
     Superseded { site: &'static Site, run: RunId },
-    WholePropagationWindowsBound { site: &'static Site },
 }
 
 impl DiagnosticAfterUnlock {
@@ -176,7 +151,6 @@ impl DiagnosticAfterUnlock {
             DiagnosticAfterUnlock::Cut { writer, is_effect, written } => cut(writer, is_effect, written),
             DiagnosticAfterUnlock::ParentsFailed { site, parent } => parents_failed(site, &parent),
             DiagnosticAfterUnlock::Superseded { site, run } => superseded(site, run),
-            DiagnosticAfterUnlock::WholePropagationWindowsBound { site } => whole_propagation_windows_bound(site),
         }
     }
 }
@@ -190,22 +164,6 @@ fn cut(writer: &Site, is_effect: bool, written: Option<&'static Site>) {
             tracing::warn!(writer = %writer, written = %written, "lithia: a cycle cut a writer that holds a value");
         }
     });
-}
-
-/// Sites already warned that a `batches: WHOLE` node ran before its propagation windows were whole.
-#[allow(clippy::disallowed_types)]
-static WHOLE_WARNED: parking_lot::Mutex<BTreeSet<SiteAddress>> = parking_lot::Mutex::new(BTreeSet::new());
-
-fn whole_propagation_windows_bound(site: &'static Site) {
-    if WHOLE_WARNED.lock().insert(site_key(site)) {
-        emit(|| {
-            tracing::warn!(
-                site = %site,
-                bound = crate::engine::protocol::propagate::WHOLE_PROPAGATION_WINDOWS_BOUND,
-                "lithia: a `batches: WHOLE` node ran before every batch reached it whole; input never paused"
-            )
-        });
-    }
 }
 
 fn parents_failed(site: &Site, parent: &str) {

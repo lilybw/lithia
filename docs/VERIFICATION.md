@@ -40,7 +40,7 @@ each still fails its own model.
 - Models: 159, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
   awaited, and 35 of lifetimes, 22 of them (`MCLast*`) of a node's last emission, each
   with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (156 rows) checks the
-  small models whole and every larger one to a depth bound; the 100 models of the ci tier hold 20.6 million states in
+  small models whole and every larger one to a depth bound; the 100 models of the ci tier hold 20.5 million states in
   all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
@@ -84,9 +84,9 @@ scope's live count.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
-- What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's locks, atomics and lazy
-  cells outside `sync.rs`. A use loom need not see, such as an id counter, a diagnostics table or a
-  handle's own flag, is allowed where it stands, with the reason beside it.
+- What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's other locks and lazy
+  cells, and `check.py`'s `unseen-by-loom` std's atomics and parking_lot's `Mutex`, outside `sync.rs`. A use
+  loom need not see, such as an id counter or a handle's own flag, is allowed where it stands, with the reason.
 - Debug checks: every release of a scheduling lock checks its invariants (`SchedulingState::check`), and propagation window
   tokens dropped unclosed fail a debug build.
 - Not modelled: reference counts (`Arc`, `Weak`) and tokio's internals. A race that lies entirely
@@ -133,8 +133,8 @@ what lithia does, one pattern each, under its reason:
 - debug builds' invariant checks, the clean-up of a node being freed, and the safety nets for a
   protocol step a panic leaves undrained;
 - internal ids' formatting, and replacements that compute the same value;
-- a `Setter`'s capture hooks, failure records read only while their bit is set, unread-memo checks
-  that find what they would anyway, a run's own waker, and `settled`'s trace pruning and wake-ups.
+- a `Setter`'s capture hooks, failure records read only while their bit is set, a run's own waker, and
+  `settled`'s trace pruning and wake-ups.
 
 The review of 2026-12-21 (a07bcef, cargo-mutants 27.1.0) tested about 2 960 generated faults: 355 were missed,
 340 of them distinct, and 236 timed out, which are hangs the tests catch. New tests caught 139 of the 340, 115

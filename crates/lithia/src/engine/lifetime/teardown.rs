@@ -31,10 +31,7 @@ pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
     let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
     if let Some(list) = parents.as_ref() {
         for parent in list {
-            // The last reader leaving may leave a memo unread (spec §12).
-            if parent.scheduling().unsubscribe(node.identity().id) {
-                support::counts::check_unread(&**parent);
-            }
+            parent.scheduling().unsubscribe(node.identity().id);
         }
     }
     Detached { parents }
