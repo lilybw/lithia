@@ -60,7 +60,6 @@ exclude_re = [
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
     "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ PropagationWindowTokens::is_empty\\ \\->\\ bool\\ with\\ true$",
     "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ PropagationWindowTokens>::drop\\ with\\ \\(\\)$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ AfterUnlock::is_drained\\ \\->\\ bool\\ with\\ true$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ PropagationWindowId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",

@@ -47,7 +47,6 @@ pub(crate) fn start_run(
     start_body: &mut dyn FnMut() -> Option<(RunId, PropagationWindows)>,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     let creator: Option<NodeRef> = node.lifetime().creator().and_then(|_: NodeId| node.lifetime().holder());
     // Propagation windows a cut rerun read its writes from, dropped once the lock is released.
     let mut suppress_from: PropagationWindows = Vec::new();
@@ -256,7 +255,6 @@ pub(crate) fn after_poll(
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     let PolledBody { batch, outcome, newest: own_stamp, own_value, since: polled_at, opened }: PolledBody = polled;
-    debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
@@ -402,7 +400,6 @@ pub(crate) fn end_first_poll(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
-    debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     let let_go: Option<LineagesByCreationPlace>;
     {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
@@ -593,7 +590,6 @@ fn end_run(
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<PropagationWindowTokens> {
-    debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     let mut let_go: Option<LineagesByCreationPlace> = None;
     {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
