@@ -151,19 +151,22 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: ServedPropagationWin
     }
 }
 
+/// The record of `window` in `list` that still owes a release.
+fn unreleased_mut(list: &mut ServedList, window: PropagationWindowId) -> Option<&mut ServedPropagationWindow> {
+    let at: usize = list.binary_search_by_key(&window, |s: &ServedPropagationWindow| s.window.id).ok()?;
+    Some(&mut list[at]).filter(|s: &&mut ServedPropagationWindow| !s.released)
+}
+
 impl RunSchedule {
     /// The unreleased record a run, the handover to the next run or the first polls still due hold for `window`.
     pub(crate) fn owed_mut(&mut self, window: PropagationWindowId) -> Option<&mut ServedPropagationWindow> {
         if let Some(slot) = self.run_in_flight.as_mut()
-            && let Some(served) =
-                slot.served.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
+            && let Some(served) = unreleased_mut(&mut slot.served, window)
         {
             return Some(served);
         }
-        self.handover
-            .iter_mut()
-            .chain(self.first_polls_due.iter_mut().flat_map(|due: &mut Box<FirstPollsDue>| &mut due.served))
-            .find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
+        unreleased_mut(&mut self.handover, window)
+            .or_else(|| unreleased_mut(&mut self.first_polls_due.as_mut()?.served, window))
     }
 
     /// Whether a run in flight, the handover a superseded one left or a load's first poll still owes a release.
