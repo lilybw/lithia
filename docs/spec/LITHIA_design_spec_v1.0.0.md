@@ -18,7 +18,7 @@ lithia is a thread-safe, fine-grained reactive engine for Rust on tokio. It brin
 - All reactivity is explicit: a dependency is named, listed as a closure parameter.
 - Cycles are allowed, and every cycle lithia can attribute terminates. Consistency is an eventuality and the graph may never settle.
 - Async only: every node is a stream of values, and a synchronous body is one that resolves at once. A pending node never blocks the graph, and values are eventually consistent.
-- Lifetime without declarations: reference counting, plus run generations and support, so a node with a body lives while something outside lithia can still make it run; no owner hierarchy (10).
+- Lifetime without declarations: a node is culled unless it has potential to change; no owner hierarchy (10).
 - Effortless captures: bodies use outer values without manual clones.
 
 ### Design philosophy
@@ -1415,10 +1415,10 @@ With a comparator, most write cycles converge on their own; the writer-only cut 
 Six rules sum up how lithia runs. The rest of this section builds on them, and says which rule each part serves.
 
 1. Every node is a stream of items; its value is its latest item.
-2. Every write (`set`, `update`, `modify`, `emit`) is framed: before anything runs in it, its frame marks out its propagation window, the part of the graph the change can reach. Writes in one batch share a window.
+2. Every write (`set`, `update`, `modify`, `emit`) has a propagation window, the part of the graph the change can reach, and nothing in it runs on half of the change. Writes in one batch share a window.
 3. A node runs at most once per propagation window it is framed in, and only once every parent framed in that window has settled.
 4. An item equal to the node's latest item does not propagate.\*
-5. A node's newer run supersedes its run still in flight; the older run's items are discarded.
+5. A node's newer run supersedes its run still in flight, which publishes nothing more; what it published stands.
 6. Within a propagation window, a node that has already written on a chain settles unchanged rather than running again, so a write cycle ends where it began.
 
 \* What counts as equal is the node's options' to set: `equals`, `no_equals` (6.4).

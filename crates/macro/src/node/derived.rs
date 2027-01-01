@@ -14,7 +14,7 @@ use syn::{Expr, ExprClosure, Ident, Pat, Type};
 
 use lithia_parsing::diagnostics::{PARAM, emit_of_a_unit_host};
 use lithia_parsing::hosted::{DepPath, OutputSpec};
-use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
+use lithia_parsing::syntax::{OwnExpressions, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
 use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{
@@ -191,7 +191,7 @@ fn body(
 ) -> syn::Result<AnalysedBody> {
     let (written, is_async): (Expr, bool) = written_body(closure);
     let moved: bool = closure.capture.is_some();
-    refuse_yield(|scan: &mut YieldScan| scan.visit_expr(&written))?;
+    refuse_yield(|scan: &mut OwnExpressions<'_>| scan.visit_expr(&written))?;
     let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
     // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
     // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
