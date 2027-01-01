@@ -1251,7 +1251,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "E67", "A body's end drops what an earlier run handed over for the host-node's own value", "OutputLoads.tla",
         """over == IF LatestBy(x) = "earlier" THEN""",
         "over == IF FALSE THEN",
-        "MCLoadsOwnRuns", "SupersededDiscarded",
+        "MCLoadsOwnRuns", "PendingHasCause",
     ),
     SpecFaultInjectionTest(
         "E68", "Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures", "OutputLoads.tla",
@@ -1383,14 +1383,14 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "E96", "What a body emitted in the poll its node is disposed in is delivered", "OutputLoads.tla",
         r"""moved == host.changed \cup""",
         r"""moved == (IF IsGhost(0) THEN {} ELSE host.changed) \cup""",
-        "MCLoadsEqualDispose", "ReadersCurrent",
+        "MCLoadsEqualDispose", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
         "E97", "and so is a wait that it ended with the value there", "OutputLoads.tla",
         r"""THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {}]""",
         r"""THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {},
                                                !.changed = {c \in @ : <<c[1], "value">> \in @}]""",
-        "MCLoadsEqualDispose", "ReadersCurrent",
+        "MCLoadsEqualDispose", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
         "E98", "The loads of a block that never ran take their first step as its node is disposed of", "OutputLoads.tla",

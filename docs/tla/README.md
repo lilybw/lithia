@@ -1410,7 +1410,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | A failure of the host-node's own load fails the outputs that do not withstand it (E64) | `MCLoadsOwn` | `InheritsWhileItFails` |
 | The host-node is Pending until its body has decided, though a load of an earlier one lands (E65) | `MCLoadsOwnRuns` | `HostAwaitsItsBody` |
 | What the host-node's own value awaits ends with the block a keyed refresh replaces (E66) | `MCLoadsBlock` | `BlockStops` |
-| A body's end drops what an earlier run handed over for the host-node's own value (E67) | `MCLoadsOwnRuns` | `SupersededDiscarded` |
+| A body's end drops what an earlier run handed over for the host-node's own value (E67) | `MCLoadsOwnRuns` | `PendingHasCause` |
 | Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures (E68) | `MCLoadsDisposeWrite` | `InheritsWhileItFails` |
 | A host-node's disposal disposes of no output (E69) | `MCLoadsDispose` | `ItsOwn` |
 | Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs have from it (E70) | `MCLoadsDisposeMask` | `InheritsWhileItFails` |
@@ -1431,8 +1431,8 @@ Undoing each rule (`tla_fault_injection.py`):
 | The host-node's own value from the code of a load ends the failure its outputs have from it (E91) | `MCLoadsElsewhereOwn` | `InheritsWhileItFails` |
 | A host-node whose load failed, but that waits for a later write, has not failed (E94) | `MCLoadsOwnFails` | `InheritsWhileItFails` |
 | A disposal reruns nobody (E95) | `MCLoadsDispose` | `DisposalRerunsNobody` |
-| What a body emitted in the poll its node is disposed in is delivered (E96) | `MCLoadsEqualDispose` | `ReadersCurrent` |
-| and so is a wait that it ended with the value there (E97) | `MCLoadsEqualDispose` | `ReadersCurrent` |
+| What a body emitted in the poll its node is disposed in is delivered (E96) | `MCLoadsEqualDispose` | `InItsOwnWindows` |
+| and so is a wait that it ended with the value there (E97) | `MCLoadsEqualDispose` | `InItsOwnWindows` |
 | The loads of a block that never ran take their first step as its node is disposed of (E98) | `MCLoadsUnstarted` | `EachHasATask` |
 | and with the run that is left of it once a write has put an end to it (E99) | `MCLoadsUnstarted` | `EachHasATask` |
 | A failure that may end keeps a disposed parent's last item for the run it holds back (E100) | `MCLoadsLastItem` | `LastChangeReaches` |
