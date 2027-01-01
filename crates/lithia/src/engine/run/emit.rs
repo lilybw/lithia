@@ -556,81 +556,36 @@ pub(crate) fn write_value(node: &NodeRef, write: &Write<'_>, value: AnyValue) ->
     Some(written)
 }
 
-/// Writes `value` to `node`'s own value, `cell`, as `write` says, compared by its comparator as it is now, `equals`; what
-/// it did, or `None` where it was refused (spec §3.6, §6.4).
+/// Writes `value`, emitted, loaded or returned, to `node`'s own value, `cell`, as `write` says, compared by `equals`, its
+/// comparator as it is now; what it did, or `None` where it was refused (spec §3.6, §6.4).
 pub(crate) fn write_own<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
     equals: Option<Equals<K>>,
     write: &Write<'_>,
-    value: AnyValue,
+    value: K,
 ) -> Option<Written> {
-    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
     let mut displaced: Displaced<K> = Displaced::default();
-    let mut item: Option<AnyValue> = Some(value);
+    let mut item: Option<K> = Some(value);
     let written: Option<Written> = write_item(
         node,
         write,
         &mut item,
-        |value: &AnyValue| -> Comparison {
-            let Some(value) = value.downcast_ref::<K>() else {
-                panic!("lithia: an emit of a node's own value has the wrong type");
-            };
-            compare(node, cell, None, value, equals.as_ref())
-        },
-        |value: AnyValue, comparison: Comparison, EffectOnState { state, dropped, next }: EffectOnState| {
-            // The emit made its box, and nothing else holds it.
-            let Some(value) = value.downcast::<K>().ok().and_then(Arc::into_inner) else {
-                unreachable!("lithia: an emitted value compared, and shared before it landed");
-            };
+        |value: &K| -> Comparison { compare(node, cell, None, value, equals.as_ref()) },
+        |value: K, comparison: Comparison, EffectOnState { state, dropped, next }: EffectOnState| {
             displaced.dropped_loads = dropped;
             let landed: Option<Stamp> =
                 land(node, cell, value, comparison, &mut displaced).map(|(stamp, _): (Stamp, SubNodeSet)| stamp);
             Written { landed, state, next, ..Written::default() }
         },
     );
-    let Some(written) = written else {
-        // Refused, so nothing took it.
-        crate::engine::lifetime::drops::drop_later(item, runtime);
-        return None;
-    };
-    // Its streams are woken with no lock of the node held (spec §11.4 step 1).
-    if written.landed.is_some() {
-        node.visible_state().notify_changes();
-    }
-    displaced.release(runtime);
-    Some(written)
-}
-
-/// Writes the value a body returned, its run's last item: `emit { node: value }` as the body's last act, compared by
-/// `equals`, without the box an emit written in the body makes; the stamp it took, or none (spec §3.6, §6.4).
-pub(crate) fn returned<K: NodeValue>(
-    node: &NodeRef,
-    cell: &ValueCell<K>,
-    run: &RunControl,
-    value: K,
-    equals: Option<&Equals<K>>,
-) -> Stamp {
-    let write: Write<'_> = Write { by: WrittenBy::Run(run), output: None };
-    let mut displaced: Displaced<K> = Displaced::default();
-    let mut item: Option<K> = Some(value);
-    let landed: Option<Option<Stamp>> = write_item(
-        &**node,
-        &write,
-        &mut item,
-        |value: &K| -> Comparison { compare(node.as_node(), cell, None, value, equals) },
-        |value: K, comparison: Comparison, effect: EffectOnState| -> Option<Stamp> {
-            displaced.dropped_loads = effect.dropped;
-            land(node.as_node(), cell, value, comparison, &mut displaced).map(|(stamp, _): (Stamp, SubNodeSet)| stamp)
-        },
-    );
-    match landed {
+    match &written {
         // Refused: dropped, as what a commit displaces is, once the write lock is released.
         None => displaced.discarded = item,
         // Its streams are woken with no lock of the node held (spec §11.4 step 1).
-        Some(Some(_)) => node.visible_state().notify_changes(),
-        Some(None) => {}
+        Some(written) if written.landed.is_some() => node.visible_state().notify_changes(),
+        Some(_) => {}
     }
     displaced.release(node.identity().runtime());
-    landed.flatten().unwrap_or(Stamp::NONE)
+    written
 }

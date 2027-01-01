@@ -26,7 +26,7 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::ServedPropagationWindows;
 use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, returned};
+use crate::engine::run::emit::{self, EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy};
 use crate::engine::run::limit::TimeForLastEmission;
 use crate::engine::run::load::{HandedOver, UnstartedLoad, hand_over, start_tasks};
 use crate::engine::{context, protocol};
@@ -321,10 +321,13 @@ fn poll_body<K: NodeValue>(
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
                 // Compared, as an emit is, by the node's comparator as it is now (spec §10.1).
-                let written = || returned(node, typed_node.value(), control, value, typed_node.comparator().as_ref());
+                let write: Write<'_> = Write { by: WrittenBy::Run(control), output: None };
+                let written =
+                    || emit::write_own(node.as_node(), typed_node.value(), typed_node.comparator(), &write, value);
                 match catch_unwind(AssertUnwindSafe(written)) {
-                    Ok(stamp) => {
-                        emits.newest = emits.newest.max(stamp);
+                    Ok(written) => {
+                        emits.newest =
+                            emits.newest.max(written.and_then(|written: Written| written.landed).unwrap_or_default());
                         emits.own_value = true;
                         Ok(PollOutcome::Ended)
                     }

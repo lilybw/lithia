@@ -512,6 +512,10 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 
     fn write_own(&self, write: &Write<'_>, value: AnyValue) -> Option<Written> {
+        // The emit or load made its box, and nothing else holds it.
+        let Some(value) = value.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
+            panic!("lithia: an emit of a node's own value has the wrong type");
+        };
         emit::write_own(self, self.body.value(), self.body.comparator(), write, value)
     }
 
