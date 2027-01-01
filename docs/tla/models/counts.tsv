@@ -106,14 +106,14 @@ MCLastPriceLoop	45952	30	ci
 MCLastPriceLoop/14	30971	14	quick
 MCLastPriceRates	69418	25	ci
 MCLastPriceRates/12	35948	12	quick
-MCLastReplacedDisposed	88085	27	ci
+MCLastReplacedDisposed	94957	27	ci
 MCLastReplacedDisposed/11	20912	11	quick
 MCLastRun	51129	22	quick
 MCLastRunDisposed	114572	26	ci
 MCLastRunDisposed/10	25688	10	quick
 MCLastRunMaker	25931	19	ci
 MCLastRunMaker/13	19876	13	quick
-MCLastRunReplaced	168418	29	ci
+MCLastRunReplaced	178562	29	ci
 MCLastRunReplaced/9	15638	9	quick
 MCLastRunScoped	33206	22	ci
 MCLastRunScoped/11	25562	11	quick
@@ -261,3 +261,5 @@ MCWorkWriter	28015	20	quick
 MCWriteBack	335	50	quick
 MCWriter	102100	31	ci
 MCWriter/11	55806	11	quick
+MCWrittenAsDisposed	64120	24	ci
+MCWrittenAsReplaced	107157	34	ci
