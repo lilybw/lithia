@@ -57,12 +57,13 @@ impl WriterSet {
 }
 
 /// Releases parents still owe: a parent's index once for each, so twice where it was framed again before it released.
+/// Two are held inline, so the entry of a node that owes no more at a time allocates nothing for them.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct OwedParentReleases(Vec<usize>);
+pub(crate) struct OwedParentReleases(smallvec::SmallVec<[usize; 2]>);
 
 impl OwedParentReleases {
     pub(crate) fn new() -> OwedParentReleases {
-        OwedParentReleases(Vec::new())
+        OwedParentReleases(smallvec::SmallVec::new())
     }
 
     /// Parent `index` owes one more release.
