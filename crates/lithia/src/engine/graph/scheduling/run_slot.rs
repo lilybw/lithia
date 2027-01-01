@@ -124,7 +124,7 @@ impl RunSlot {
     }
 }
 
-/// The propagation windows a run or a handover serves; mostly one, inline.
+/// The propagation windows a run or a handover serves, in window order; mostly one, inline.
 pub(crate) type ServedList = smallvec::SmallVec<[ServedPropagationWindow; 1]>;
 
 /// The first polls of loads yet to end, and the propagation windows that wait for those alone: a run that has released
@@ -138,15 +138,16 @@ pub(crate) struct FirstPollsDue {
 /// Merges `incoming` into `list`, keeping one record per propagation window.
 #[inline(always)]
 pub(crate) fn merge_served(list: &mut ServedList, incoming: ServedPropagationWindow) {
-    match list.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == incoming.window.id) {
-        Some(existing) => {
+    match list.binary_search_by_key(&incoming.window.id, |s: &ServedPropagationWindow| s.window.id) {
+        Ok(at) => {
+            let existing: &mut ServedPropagationWindow = &mut list[at];
             existing.tokens += incoming.tokens;
             existing.released = existing.released && incoming.released;
             existing.writers.union(&incoming.writers);
             existing.carry = existing.carry.max(incoming.carry);
             existing.children_counted |= incoming.children_counted;
         }
-        None => list.push(incoming),
+        Err(at) => list.insert(at, incoming),
     }
 }
 

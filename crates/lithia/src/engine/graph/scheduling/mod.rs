@@ -187,7 +187,7 @@ impl std::ops::DerefMut for SchedulingLockGuard<'_> {
 
 impl Drop for SchedulingLockGuard<'_> {
     fn drop(&mut self) {
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, any(test, lithia_loom, feature = "test-util")))]
         if !std::thread::panicking() {
             self.0.check();
         }
@@ -219,7 +219,7 @@ impl SchedulingState {
 
 impl SchedulingState {
     /// Panics unless the invariants of what the lock guards hold, each of which its assertion names.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, any(test, lithia_loom, feature = "test-util")))]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
             return;

@@ -127,6 +127,7 @@ pub(crate) fn start_run(
                 sched.body_run_state().owes_a_run = false;
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
+                // The oldest window's: `served` is in window order.
                 control.set_scope(&served[0].window.scope);
                 if let Some(creations) = sched.creations.as_deref_mut() {
                     suppress_from.append(&mut creations.cut_rerun_windows);
