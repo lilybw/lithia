@@ -808,6 +808,7 @@ mod tests {
         assert_eq!(captured("for i in 1..=*count.get() { log(i); }"), vec!["count"]);
         assert_eq!(captured("match v { Some(x) => x, None => d }"), vec!["v", "d"]);
         assert_eq!(captured("Point { x, y: w }"), vec!["x", "w"]);
+        assert_eq!(captured("stream! { yield (*a.get(), b + 1); }"), vec!["a", "b"]);
     }
 
     #[test]

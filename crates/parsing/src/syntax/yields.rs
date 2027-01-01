@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A `yield` in a body's own code, which node! refuses; one in a macro call, a closure, an async block or an item
+//! A body's own code, and the `yield` in it that node! refuses; what a macro call, a closure, an async block or an item
 //! the body holds is that code's own ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 
 use proc_macro2::Span;
