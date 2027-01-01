@@ -234,7 +234,10 @@ impl<T: TraceableOrigin<Inner = PlainNode<T>> + PlainHostHandle> NodeOf<T> {
 
     /// The node itself, for a handle to a node's own value.
     pub(crate) fn typed(&self) -> Option<&crate::engine::graph::node::TypedNodeRef<T::Value>> {
-        self.inner.place.typed()
+        match &self.inner.place {
+            crate::engine::graph::place::ValueLocation::Node(node) => Some(node),
+            crate::engine::graph::place::ValueLocation::Output(..) => None,
+        }
     }
 }
 

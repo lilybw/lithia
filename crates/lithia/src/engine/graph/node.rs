@@ -423,7 +423,7 @@ fn spawn_run<K: NodeValue>(node: NodeRef) {
     let runtime: Option<Handle> = node.identity().runtime.clone();
     let weak: WeakNodeRef = Arc::downgrade(&node);
     let future: crate::engine::run::future::RunFuture<K> =
-        crate::engine::run::future::RunFuture::new(weak, node.identity());
+        crate::engine::run::future::RunFuture::new(weak, node.identity(), None);
     drop(node);
     crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }

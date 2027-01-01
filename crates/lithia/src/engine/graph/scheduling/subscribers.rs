@@ -107,35 +107,9 @@ impl Subscribers {
 
     /// The live children in id order, once each; freed and removed ones are pruned in the same walk.
     pub(crate) fn live(&mut self) -> Children {
-        // Sized once: a list of more than two children allocates once instead of doubling; one that
-        // fits inline skips the reserve call.
-        let mut out: Children = Children::new();
-        let mut count: usize = 0;
-        let mut last: Option<NodeId> = None;
-        for (key, entry) in &self.list {
-            if entry.is_some() && last != Some(key.child) {
-                count += 1;
-                last = Some(key.child);
-            }
-        }
-        if count > out.inline_size() {
-            out.reserve_exact(count);
-        }
-        let mut upgraded: Option<NodeId> = None;
-        self.keep(|key: Subscription, entry: &mut Option<WeakNodeRef>| -> bool {
-            // A child's edges sit together: the first one upgraded stands for the rest.
-            if upgraded == Some(key.child) {
-                return entry.is_some();
-            }
-            match entry.as_ref().and_then(std::sync::Weak::upgrade) {
-                Some(node) => {
-                    out.push(node);
-                    upgraded = Some(key.child);
-                    true
-                }
-                None => false,
-            }
-        });
+        let readers: Readers = self.reading(&SubNodesChanged::Every);
+        let mut out: Children = readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child).collect();
+        out.dedup_by(|next: &mut NodeRef, kept: &mut NodeRef| next.identity().id == kept.identity().id);
         out
     }
 

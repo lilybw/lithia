@@ -199,34 +199,6 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
     assert_eq!((readers.len(), readers.capacity()), (22, 22));
 }
 
-#[test]
-fn live_children_are_gathered_into_a_list_sized_once() {
-    use crate::api::handle::Readable;
-    const MOST: usize = 64;
-    let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..MOST).map(|_: usize| source()).collect();
-    for count in [1, 2, 3, MOST / 2, MOST] {
-        let mut subscribers: Subscribers = Subscribers::new();
-        for node in &nodes[..count] {
-            let strong: NodeRef = node.__lithia_node().node;
-            subscribers.insert(crate::engine::graph::ids::next_node_id(), SubNode::NODE, Arc::downgrade(&strong));
-        }
-        let live: Children = subscribers.live();
-        assert_eq!(live.len(), count);
-        // Inline up to two; past that, exactly the count, never a doubled guess.
-        assert_eq!(live.capacity(), count.max(2), "{count} children");
-    }
-    // Removed subscribers still listed are not counted: 8 linked, 3 removed, 5 gathered into 5.
-    let mut subscribers: Subscribers = Subscribers::new();
-    let linked: Vec<NodeId> = (0..8).map(|_: usize| crate::engine::graph::ids::next_node_id()).collect();
-    for (id, node) in linked.iter().zip(&nodes) {
-        subscribers.insert(*id, SubNode::NODE, Arc::downgrade(&node.__lithia_node().node));
-    }
-    assert!(linked[..3].iter().all(|id: &NodeId| subscribers.remove(*id)));
-    assert_eq!((subscribers.list.len(), subscribers.len()), (8, 5));
-    let live: Children = subscribers.live();
-    assert_eq!((live.len(), live.capacity()), (5, 5));
-}
-
 fn control() -> Arc<RunControl> {
     let node: WeakNodeRef = dangling();
     Arc::new(RunControl::new(node, None, Scope::new()))

@@ -8,7 +8,7 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 
 use crate::NodeValue;
 use crate::api::options::Equals;
@@ -115,8 +115,8 @@ fn start<K: NodeValue>(
 
 impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, whose identity is `identity`; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, identity: &Identity) -> RunFuture<K> {
-        let control: Arc<RunControl> = RunControl::for_run(node, identity, None);
+    pub(crate) fn new(node: WeakNodeRef, identity: &Identity, ended: Option<Arc<RunControl>>) -> RunFuture<K> {
+        let control: Arc<RunControl> = RunControl::for_run(node, identity, ended);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(identity.runtime()),
             frame: Frame::new(BatchTarget::Run(control)),
@@ -155,12 +155,12 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut RunFuture<K> = self.get_mut();
-        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_run(cx))
+        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_run(cx, &mut AfterUnlock::default()))
     }
 }
 
 impl<K: NodeValue> RunFuture<K> {
-    fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
+    fn poll_run(&mut self, cx: &mut Context<'_>, work: &mut AfterUnlock) -> (Poll<()>, PropagationWindowTokens) {
         let RunFuture { frame, state, equals, emits, time, .. } = self;
         if matches!(state, RunState::Done) {
             return (Poll::Ready(()), PropagationWindowTokens::new());
@@ -181,10 +181,9 @@ impl<K: NodeValue> RunFuture<K> {
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
-        let mut work: AfterUnlock = AfterUnlock::default();
         if matches!(state, RunState::Init) {
             let (started, tokens): (Option<StartedRun<K>>, PropagationWindowTokens) =
-                start(node, &typed_node, control, &mut work);
+                start(node, &typed_node, control, work);
             closes.append(tokens);
             let Some(started) = started else {
                 stop(state, control);
@@ -212,7 +211,7 @@ impl<K: NodeValue> RunFuture<K> {
                         opened: Vec::new(),
                     };
                     stop(state, control);
-                    closes.append(protocol::lifecycle::after_poll(node, control, polled, &mut work));
+                    closes.append(protocol::lifecycle::after_poll(node, control, polled, work));
                     return (Poll::Ready(()), closes);
                 }
             }
@@ -224,7 +223,7 @@ impl<K: NodeValue> RunFuture<K> {
             }
         } else if control.is_cancelled() {
             stop(state, control);
-            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, work));
             return (Poll::Ready(()), closes);
         }
 
@@ -250,7 +249,7 @@ impl<K: NodeValue> RunFuture<K> {
         if ended {
             stop(state, control);
         }
-        closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, &mut work));
+        closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, work));
         if time_is_over {
             ending::end_after_last_emission(node);
         }
@@ -259,7 +258,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
         if control.is_cancelled() {
             stop(state, control);
-            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, work));
             return (Poll::Ready(()), closes);
         }
         (Poll::Pending, closes)
@@ -350,37 +349,18 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop: its control is made in
-/// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
+/// Runs a run of `node`, whose body is synchronous, in the fast path's loop: its control is made in the allocation
+/// of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
-    let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
-    let Some(typed_node) = typed::<K>(node) else {
-        unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
-    };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
-    let control: &Arc<RunControl> = run_control(&frame);
-    let (started, mut closes): (Option<StartedRun<K>>, PropagationWindowTokens) =
-        start(node, &typed_node, control, work);
-    match started {
-        Some(StartedRun { code: StartedCode::Body(BodyCode::Sync { call, emits }), equals, .. }) => {
-            let since: Stamp = ids::now();
-            let (polled, emits): (Result<PollOutcome, PanicPayload>, PolledEmits) =
-                poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits), || Poll::Ready(call()));
-            drop(call);
-            control.body_is_gone();
-            closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, work));
-        }
-        // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
-        Some(_) => {
-            unreachable!("lithia: a node with a synchronous body holds code of another kind")
-        }
-        // The run did not start.
-        None => {}
-    }
+    let BackToBackRuns { ended_control, step_work }: &mut BackToBackRuns = passed_on;
+    let mut task: RunFuture<K> = RunFuture::new(weak, node.identity(), ended_control.take());
+    // A synchronous body ends within its first poll, so nothing is left to wake.
+    let (_, closes): (Poll<()>, PropagationWindowTokens) =
+        task.poll_run(&mut Context::from_waker(Waker::noop()), step_work);
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
-    if let BatchTarget::Run(control) = frame.target {
-        *ended_control = Some(control);
+    if let BatchTarget::Run(control) = &task.frame.target {
+        *ended_control = Some(control.clone());
     }
 }
 
