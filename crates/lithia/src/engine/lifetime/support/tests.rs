@@ -14,7 +14,7 @@ use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{
-    apply, count, crossing_up_pending, derive_support_flags, flags_lag_counts, flags_of, is_held, settle_now, unread,
+    apply, count, crossing_up_pending, derive_support_flags, flags_lag_counts, flags_of, is_held, settle_now,
 };
 use crate::engine::lifetime::support::edges::{
     add_writer, count_creation_edge, count_parent_edge, creation_lost, settle_output, writer_freed,
@@ -172,56 +172,6 @@ fn support_holds_a_node_while_it_keeps_a_reference_to_it() {
     assert!(is_held(n.lifetime()));
     n.lifetime().support.lock().take();
     assert!(!is_held(n.lifetime()));
-}
-
-/// A memo as `unread` finds it: held by support, with no anchor, capture, target or reader.
-fn memo(node: &NodeRef) -> Counts {
-    let before: Counts = Counts::of(node.as_node());
-    node.lifetime().anchors.store(0, Ordering::SeqCst);
-    *node.lifetime().support.lock() = Some(node.clone());
-    before
-}
-
-fn unmemo(node: &NodeRef, before: &Counts) {
-    node.lifetime().support.lock().take();
-    node.lifetime().captured.store(0, Ordering::SeqCst);
-    before.restore(node.as_node());
-}
-
-#[test]
-fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
-    let node: SourceHandle<u32> = source();
-    let n: NodeRef = node.node.erased();
-    let before: Counts = memo(&n);
-    assert_eq!(unread(&*n).map(|site: &crate::Site| site.line), Some(SITE.line), "kept by support alone");
-    // An anchor, a capture, or a hold it lacks.
-    n.lifetime().anchors.store(1, Ordering::SeqCst);
-    assert!(unread(&*n).is_none(), "an anchor");
-    n.lifetime().anchors.store(0, Ordering::SeqCst);
-    n.lifetime().captured.store(1, Ordering::SeqCst);
-    assert!(unread(&*n).is_none(), "a capture");
-    n.lifetime().captured.store(0, Ordering::SeqCst);
-    n.lifetime().support.lock().take();
-    assert!(unread(&*n).is_none(), "not held");
-    unmemo(&n, &before);
-
-    let unit: SourceHandle<()> = crate::engine::fixtures::source_holding((), Options::new(Policies::new()));
-    let u: NodeRef = unit.node.erased();
-    let before_unit: Counts = memo(&u);
-    assert!(unread(&*u).is_none(), "an effect has no value to read");
-    unmemo(&u, &before_unit);
-
-    let target: SourceHandle<u32> = source();
-    let t: NodeRef = target.node.erased();
-    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        std::slice::from_ref(&t),
-        crate::api::options::Policies::new(),
-    );
-    let w: NodeRef = writer.node.erased();
-    let before_writer: Counts = memo(&w);
-    assert!(unread(&*w).is_none(), "a writer is read through its targets");
-    unmemo(&w, &before_writer);
 }
 
 /// A node that writes `to`.

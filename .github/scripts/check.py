@@ -8,11 +8,13 @@
 
 `quick` (the default): fmt, clippy, rustdoc, the workspace tests, the compile errors of lithia without its
 features, the harness tools, the profiling suite's tests, the spec citations, the access modules' names
-(access.py), the fault-injection (FI) tests' targets and those of the TLA+ specs.
+(access.py), lithia's use of the locks and atomics loom sees, the fault-injection (FI) tests' targets and those of
+the TLA+ specs.
 `full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and that each
 FI test that is new, changed or in a changed file compiles.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, features-off (the compile errors
-of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, fi-tests (each FI test
+of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, unseen-by-loom (no std atomic
+or parking_lot mutex named past `sync.rs`), fi-tests (each FI test
 still finds its code), fi-tests-compile (each FI test that changed since `origin/research-and-development`, or
 whose file did, compiles), tla-fi-tests (each FI test of the TLA+ specs still finds its text).
 `tools` adds mypy where it is installed, and `solid`, tsc on the Solid runner, and `solid-cases`, the runner
@@ -48,6 +50,27 @@ class Step:
     env: dict[str, str] = field(default_factory=dict)
 
 
+# std's atomics and parking_lot's `Mutex`, which loom cannot see; std's `Ordering` is only a word to pass.
+UNSEEN_BY_LOOM: re.Pattern[str] = re.compile(
+    r"(?:std|core)::(?:\{[^;]*?\b)?sync::(?:atomic\b(?!::Ordering\b)|\{[^;]*?\batomic\b(?!::Ordering\b))"
+    r"|parking_lot::(?:\{[^;]*?)?(?:\*|\bMutex\b)"
+)
+
+
+def unseen_by_loom() -> list[str]:
+    """Each place lithia names one outside `sync.rs` under no `allow`, which reaches to the next blank line."""
+    found: list[str] = []
+    for path in sorted((ROOT / "crates/lithia/src").rglob("*.rs")):
+        source: str = path.read_text(encoding="utf-8")
+        if path.name == "sync.rs" or re.search(r"^#!\[.*\bdisallowed_types\b", source, re.M):
+            continue
+        for named in UNSEEN_BY_LOOM.finditer(source):
+            if "allow(clippy::disallowed_types" not in source[: named.start()].rsplit("\n\n", 1)[-1]:
+                line: int = source.count("\n", 0, named.start()) + 1
+                found.append(f"FAIL {path.relative_to(ROOT).as_posix()}:{line}: {named.group()}")
+    return found
+
+
 STEPS: list[Step] = [
     Step("fmt", ["cargo", "fmt", "--all", "--check"]),
     # The runner's counters and their test build only with lithia-bench's `counters` feature.
@@ -77,12 +100,13 @@ STEPS: list[Step] = [
     # The sections the code cites, and the links to the site of the citations rustdoc shows (spec_links.py).
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
+    Step("unseen-by-loom", [sys.executable, ".github/scripts/check.py", "--unseen-by-loom"]),
     Step("fi-tests", [sys.executable, ".github/scripts/fault_injection.py", "--check"]),
     Step("fi-tests-compile", [sys.executable, ".github/scripts/fault_injection.py", "--compiles"]),
     Step("tla-fi-tests", [sys.executable, ".github/scripts/tla_fault_injection.py", "--check"]),
 ]
 QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "features-off", "tools",
-                     "profiling", "spec-refs", "access", "fi-tests", "tla-fi-tests"]
+                     "profiling", "spec-refs", "access", "unseen-by-loom", "fi-tests", "tla-fi-tests"]
 
 
 def summary(step: Step, output: str) -> str:
@@ -134,6 +158,10 @@ def run(step: Step) -> bool:
 def main(argv: list[str]) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to a code page
+    if argv == ["--unseen-by-loom"]:
+        found: list[str] = unseen_by_loom()
+        print("\n".join(found))
+        return 1 if found else 0
     names: list[str] = QUICK
     args: list[str] = list(argv)
     if args and args[0] in ("quick", "full"):

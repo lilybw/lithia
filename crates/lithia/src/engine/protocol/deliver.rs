@@ -284,14 +284,14 @@ fn deliver_framed(
     for (window, base) in targets {
         let chain: WriterSet = base.with(writer);
         for ((node, stamp, _), since) in writes.iter().zip(&since) {
-            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();
+            let (readers, framed): (Readers, bool) = counted.next().expect("each release was framed above");
             // Unframed, the release holds its propagation window, to open the entries its change needs (spec §7.2).
             let carry: Carry<'_> = Carry { stamp: *stamp, since: *since, uncounted: (!framed).then_some(window) };
             release_children(node.as_node(), readers, window.id, carry, &chain, Some(node.identity().site), &mut work);
         }
         for (node, stamp) in &reflows {
             if !reruns_on_reflow(node, writer) {
-                let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
+                let (readers, _): (Readers, bool) = counted.next().expect("each release was framed above");
                 let carry: Carry<'_> = Carry { stamp: *stamp, since: *stamp, uncounted: None };
                 release_children(
                     node.as_node(),
@@ -305,7 +305,7 @@ fn deliver_framed(
             }
         }
         if let Some(item) = &own {
-            let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
+            let (readers, _): (Readers, bool) = counted.next().expect("each release was framed above");
             let carry: Carry<'_> = Carry { stamp: item.stamp, since: item.since, uncounted: None };
             release_children(item.node.as_node(), readers, window.id, carry, base, None, &mut work);
         }

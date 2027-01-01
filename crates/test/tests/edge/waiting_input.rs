@@ -287,6 +287,42 @@ async fn a_whole_batches_node_reruns_once_on_all_that_waited() {
     assert_eq!((starts.all(), *sum.get()), (vec![(1, 1), (2, 1), (3, 4)], 7));
 }
 
+/// Input that never pauses keeps a `batches: WHOLE` node from running, and it runs once as the input pauses.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_whole_batches_node_waits_for_as_long_as_input_keeps_reaching_it() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<(u32, u32)> = Notes::default();
+    let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(0));
+    let held: Gate = gate.clone();
+    // A body that holds its thread keeps `b`'s propagation window on its way to the join.
+    let slow: DerivedHandle<u32> = node!(|b| {
+        let value: u32 = *b.get();
+        if value > 0 {
+            assert!(held.blocks_for(Duration::from_secs(30)), "the gate stayed shut");
+        }
+        value * 10
+    });
+    let join: DerivedHandle<u32> = node!(
+        |a, slow| {
+            starts.add((*a.get(), *slow.get()));
+            *a.get() + *slow.get()
+        },
+        { batches: WHOLE }
+    );
+    flushed("its creation").await;
+    b.set(1);
+    // Each write is a propagation window of its own, which becomes ready at the join while `b`'s is on its way.
+    for value in 1..=200u32 {
+        a.set(value);
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(starts.all(), [(0, 0)]);
+    gate.open();
+    until(|| *join.get() == 210).await;
+    flushed("the pause").await;
+    assert_eq!(starts.all(), [(0, 0), (200, 10)]);
+}
+
 /// The rerun its cut brings waits beside a write from outside: one run serves both, and leaves alone what it wrote.
 #[lithia::test]
 async fn a_cut_writer_reruns_once_with_the_input_that_waited() {

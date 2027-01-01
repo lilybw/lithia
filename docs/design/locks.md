@@ -61,7 +61,6 @@ no lock of its node held, the lock of the stream's sender included.
 | Run's waker (`RunControl::waker`) | the waker of a parked run | nothing | nothing | yes |
 | Deferred functions (`protocol::defer`) | the functions waiting for several propagation windows to settle | nothing | nothing | yes |
 | Task scopes (`TASK_SCOPES`) | the scope of each plain task that wrote | nothing | nothing | yes |
-| Diagnostic sets (`UNREAD_WARNED`, `WHOLE_WARNED`) | the sites already warned about | nothing | nothing | yes |
 
 Under `--cfg lithia_loom` every lock above is loom's, and the model executor's queue (`exec::model::EXEC`) is
 one more leaf, which no engine lock is held around.

@@ -124,8 +124,6 @@ pub(crate) struct RunSchedule {
     /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
     /// node is looked at each time it may have come to rest (spec §10.5).
     pub(crate) lost_parents: Option<Box<LostParents>>,
-    /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
-    pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::engine::diag::RateWindow,
 }
@@ -139,7 +137,6 @@ impl RunSchedule {
             ran_at: Stamp::NONE,
             owes_a_run: false,
             lost_parents: None,
-            whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }
     }

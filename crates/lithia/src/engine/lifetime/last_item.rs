@@ -50,7 +50,7 @@ impl Drop for LastItem {
         if !self.closed.load(Ordering::SeqCst) {
             return;
         }
-        match self.output.and_then(|index: u32| self.node.outputs().get(index as usize)) {
+        match self.output.map(|index: u32| &self.node.outputs()[index as usize]) {
             Some(output) if output.disposed() == disposed::FAIL => {
                 output.release_value(self.node.identity().runtime());
             }

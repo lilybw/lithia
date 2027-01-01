@@ -10,7 +10,7 @@ use std::task::Waker;
 
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::lifetime::Lifetime;
-use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::ending;
@@ -94,9 +94,6 @@ pub(crate) fn drop_anchor(lifetime: &Lifetime, node: impl FnOnce() -> NodeRef) {
     let node: NodeRef = node();
     if flags_lag_counts(node.as_node()) {
         settle_later(node);
-    } else {
-        // It still warns of a memo support keeps running unread.
-        check_unread(&*node);
     }
 }
 
@@ -283,32 +280,4 @@ fn take_owed_run(node: &dyn AnyNode, sched: &mut SchedulingState) -> Option<Stam
 /// Whether support currently holds the node.
 pub(crate) fn is_held(lifetime: &Lifetime) -> bool {
     lifetime.support.lock().is_some()
-}
-
-/// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
-pub(crate) fn check_unread(node: &dyn AnyNode) {
-    // A node support cannot hold is never such a memo, and is answered without a lock (spec §10.1).
-    if !node.lifetime().is_supportable() {
-        return;
-    }
-    if let Some(site) = unread(node) {
-        crate::engine::diag::unread_memo(site);
-    }
-}
-
-/// The site of a memo that support keeps running though nothing reads it, for the warning.
-pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
-    if node.is_effect()
-        || !node.write_targets().is_empty()
-        || node.lifetime().anchors.load(Ordering::SeqCst) > 0
-        || node.lifetime().captured.load(Ordering::SeqCst) > 0
-        || !is_held(node.lifetime())
-        // One that ends with its next emission, or as its block does, isn't kept to be read.
-        || ending::may_end_at_rest(node.lifetime())
-    {
-        return None;
-    }
-    let readers: bool =
-        node.visible_state().changes.lock().as_ref().is_some_and(|sender: &ChangeSender| sender.receiver_count() > 0);
-    (!readers && !node.scheduling().lock().has_subscribers()).then_some(node.identity().site)
 }
