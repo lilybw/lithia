@@ -6,7 +6,6 @@
 //! another (spec §3.6, §3.7 rules 4 and 5, §8, §9.2). A load moved by a keyed refresh is in `keyed`.
 
 use super::*;
-use lithia::StateReader;
 use std::sync::Mutex as StdMutex;
 
 /// A load that suspends once, then gives `value`.

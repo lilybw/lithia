@@ -87,10 +87,7 @@ class DisabledPart:
 
 
 # Empty unless part of the engine is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = [
-    DisabledPart(f"crates/lithia/src/engine/{part}", "a run takes the first step of each future it was handed")
-    for part in ("graph", "lifetime", "protocol", "run")
-]
+DISABLED: list[DisabledPart] = []
 
 FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
@@ -560,9 +557,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "D14", "What a body emitted just before its host-node ended kept from the outputs' readers (spec "
         "§10.1, §10.5)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control"
-        ".scope());\n",
-        "        return deliver_after_the_run(node, batch, Stamp::NONE, polled_at, &control.scope());\n",
+        "        let stamp: Stamp = own_stamp.max(stabilized);\n        let own:",
+        "        let stamp: Stamp = Stamp::NONE;\n        let own:",
         "loom", "the_end_of_its_time_beside_an_emission_to_an_output_leaves_a_held_reader_on_that",
     ),
     FaultInjectionTest(
@@ -1242,14 +1238,12 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/run/load.rs",
         "        self.load.set_waker(cx.waker());\n",
         "",
-        "loom", "a_rerun_drops_a_load_as_it_is_first_polled",
+        "loom", "a_rerun_drops_a_load_as_its_task_starts",
         more=(
             (
-                "        let since: Stamp = ids::now();\n"
-                "        let (mut polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);\n",
+                "        let (mut polled, emits): (Poll<Option<Written>>, PolledEmits) = self.poll_value(node, cx);\n",
                 "        self.load.set_waker(cx.waker());\n"
-                "        let since: Stamp = ids::now();\n"
-                "        let (mut polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);\n",
+                "        let (mut polled, emits): (Poll<Option<Written>>, PolledEmits) = self.poll_value(node, cx);\n",
             ),
         ),
     ),
@@ -1277,7 +1271,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        AwaitedLoads::takes_in(&mut awaited, task)\n",
         "        drop(awaited);\n"
         "        if self.awaits(task.load()) {\n"
-        "            return TaskTakenIn::Starts(task);\n"
+        "            return Ok(task);\n"
         "        }\n"
         "        awaited = self.awaited.lock();\n"
         "        AwaitedLoads::takes_in(&mut awaited, task)\n",
@@ -1363,8 +1357,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "G19", "A load its runtime's shutdown drops leaving its node `Pending` for good (spec §11.3)",
         "crates/lithia/src/engine/run/load.rs",
-        "LoadPoll::Ended(self.fail(node, \"runtime shut down\".to_string()));",
-        "LoadPoll::Ended(None);",
+        "let failed: Option<Written> = self.fail(node, \"runtime shut down\".to_string());",
+        "let failed: Option<Written> = None;",
         "edge", "a_load_runs_on_the_callers_runtime_or_the_nodes_and_fails_with_its_runtime",
     ),
     FaultInjectionTest(
@@ -1396,14 +1390,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "an_output_whose_load_had_failed_loads_again_once_the_parents_that_failed_its_node_recover",
     ),
     FaultInjectionTest(
-        "G56", "A change a run took in waiting for the run alone, so its window settles before the first poll of a load "
-        "the run handed over (spec §7.2)",
-        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
-        "        if of_the_first_polls.is_none() || of_a_run",
-        "        if of_the_first_polls.is_none() || of_a_run.is_none() || of_a_run",
-        "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
-    ),
-    FaultInjectionTest(
         "G58", "A superseded run that panics dropping the loads of that poll, which leaves their outputs waiting for "
         "loads that never start (spec §3.7 rule 5, §9.1)",
         "crates/lithia/src/engine/run/future.rs",
@@ -1411,39 +1397,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "    let loads: Vec<UnstartedLoad> = if polled.is_err() { Vec::new() } else { loads };\n"
         "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
         "edge", "a_load_that_took_over_goes_on_though_its_superseded_run_panics",
-    ),
-    FaultInjectionTest(
-        "G60", "The windows a load held through its first poll let go of as a later one drops it, so a flush returns with "
-        "a value older than its write (spec §3.6, §7.2)",
-        "crates/lithia/src/engine/graph/load.rs",
-        "        dropped.loads.extend(awaited.waiting.take());\n",
-        "        dropped.loads.extend(awaited.waiting.take());\n"
-        "        dropped.held = std::mem::take(&mut awaited.held);\n",
-        "loom", "a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_place",
-    ),
-    FaultInjectionTest(
-        "G63", "The windows that waited for a load let go of without the value that took its place, so a reader sees it "
-        "only in a later window (spec §3.6, §7.2)",
-        "crates/lithia/src/engine/protocol/first_poll.rs",
-        "            deliver_item(&windows, item);\n",
-        "            let _ = (&windows, item);\n",
-        "edge", "a_value_that_takes_the_place_of_a_load_reaches_the_windows_that_waited_for_it",
-    ),
-    FaultInjectionTest(
-        "G65", "A new child not framed for what waits for its parent's first poll alone, so that window settles before "
-        "the child has seen its change (spec §7.2)",
-        "crates/lithia/src/engine/protocol/link.rs",
-        "                        .chain(waiting)\n",
-        "                        .chain(waiting.take(0))\n",
-        "loom", "a_reader_made_while_a_write_waits_for_a_first_poll_is_framed_for_it",
-    ),
-    FaultInjectionTest(
-        "G66", "A freed node keeping the tokens of what waits for its load's first poll, so that window never settles "
-        "(spec §10.1)",
-        "crates/lithia/src/engine/lifetime/teardown.rs",
-        "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting) {\n",
-        "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting.into_iter().take(0)) {\n",
-        "loom", "a_node_replaced_while_a_write_waits_for_a_first_poll_settles_it",
     ),
     FaultInjectionTest(
         "G68", "What a load's code does losing the owed run it brought as it reached a node, whose value stays behind its "
@@ -1471,14 +1424,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_dropped_loads_code_writes_to_no_output",
     ),
     FaultInjectionTest(
-        "G72", "A first poll's end releasing a window that is open again apart from its entry, so the node's children "
-        "are lost to the release to come (spec §7.2)",
-        "crates/lithia/src/engine/protocol/first_poll.rs",
-        "        released += usize::from(release_or_fold(&mut runs.entries, node, &record, since, work));\n",
-        "        work.release(Release::unaddressed(node, &record, since));\n        released += 1;\n",
-        "edge", "a_first_poll_that_ends_as_its_node_waits_again_leaves_the_release_to_the_run_to_come",
-    ),
-    FaultInjectionTest(
         "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
         "(spec §10.1)",
         "crates/lithia/src/engine/run/load.rs",
@@ -1500,9 +1445,9 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/graph/visible_state.rs",
         "        AwaitedLoads::takes_in(&mut awaited, task)\n",
         "        match AwaitedLoads::takes_in(&mut awaited, task) {\n"
-        "            TaskTakenIn::Dropped(task) => {\n"
+        "            Err(Some(task)) => {\n"
         "                drop(task);\n"
-        "                TaskTakenIn::Waits\n"
+        "                Err(None)\n"
         "            }\n"
         "            taken => taken,\n"
         "        }\n",
@@ -1574,20 +1519,20 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run",
     ),
     FaultInjectionTest(
-        "G37", "A load's first poll no part of the window it was handed over in, so what is there at once reaches its "
-        "node's children in a run of their own, and a flush may end before it (spec §3.6, §7.3 item 2)",
+        "G37", "The first step of a load left to its task, so a value that is there at once reaches its node's children "
+        "in a run of their own (spec §3.6, §7.3 item 2)",
         "crates/lithia/src/engine/run/load.rs",
-        "        left.append(hold(node, task.load.output, windows));\n",
-        "        left.append(hold(node, task.load.output, &ServedPropagationWindows::new()));\n",
-        "edge", "a_value_there_at_once_lands_with_the_items_beside_it",
+        "PolledEmits) = task.first_step(node);\n        batch.append",
+        "PolledEmits) = (Poll::Pending, PolledEmits::default());\n        batch.append",
+        "edge", "values_there_at_once_reach_a_child_together",
     ),
     FaultInjectionTest(
-        "G38", "The windows that wait for a load's first poll held for good where a write dropped it before (spec §7.3 "
-        "item 2)",
-        "crates/lithia/src/engine/graph/load.rs",
-        "        batch::record_held_windows(self.held);\n",
-        "        std::mem::forget(self.held);\n",
-        "loom", "a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers",
+        "G86", "The writers of the chain that a waiting load was made in left out where it takes its first step in the "
+        "poll of another, so a loop through it goes on a round more (spec §7.4)",
+        "crates/lithia/src/engine/run/load.rs",
+        "            steps.join(&waited.origin.windows);\n",
+        "",
+        "edge", "a_loop_through_a_load_that_waited_is_cut_as_any_other",
     ),
     FaultInjectionTest(
         "G39", "The `Pending` of a node shown by its body before the load it awaits was polled, whose value may be there "
@@ -1596,14 +1541,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {\n",
         "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) || true {\n",
         "edge", "a_value_there_at_once_shows_no_pending",
-    ),
-    FaultInjectionTest(
-        "G41", "The children of a node released for a load's first poll as soon as that begins to deliver, so those of "
-        "two loads that are there at once run for each (spec §7.3 item 2)",
-        "crates/lithia/src/engine/protocol/first_poll.rs",
-        "            frame(node.as_node(), &readers, window, &mut work);\n",
-        "",
-        "loom", "the_readers_of_two_loads_there_at_once_wait_for_both",
     ),
     FaultInjectionTest(
         "G44", "An emit landing in an output that was disposed while its host-node's body runs on (spec §3.7, §10.5)",
