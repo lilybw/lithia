@@ -1841,10 +1841,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun "
         "for any output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
-        "                    cell.visible_state().version.load(Ordering::Acquire)\n",
-        "                    self.visible_state().version.load(Ordering::Acquire).max(\n"
-        "                        cell.visible_state().version.load(Ordering::Acquire),\n"
-        "                    )\n",
+        "                outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire)\n",
+        "                self.visible_state().version.load(Ordering::Acquire).max(\n"
+        "                    outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire),\n"
+        "                )\n",
         "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     FaultInjectionTest(

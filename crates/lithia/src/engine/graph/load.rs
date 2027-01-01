@@ -270,7 +270,7 @@ impl AwaitedLoads {
     /// Whom the loads under way were brought by.
     pub(crate) fn owner_under_way(&self) -> LoadOwner {
         // Those after the first come from its code.
-        self.under_way.first().map_or(LoadOwner::Outside, |first: &AwaitedLoad| first.owner)
+        self.under_way[0].owner
     }
 
     /// The owner of the latest write.

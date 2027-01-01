@@ -142,7 +142,8 @@ impl EmitCollector {
 
     /// What the body emitted since its emits were directed here.
     pub(crate) fn finish(self) -> PolledEmits {
-        with_innermost(|body: &mut DirectedEmits| std::mem::take(&mut body.polled)).unwrap_or_default()
+        with_innermost(|body: &mut DirectedEmits| std::mem::take(&mut body.polled))
+            .expect("lithia: a collector is the innermost until it drops")
     }
 }
 

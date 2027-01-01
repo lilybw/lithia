@@ -201,7 +201,7 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
 
 fn control() -> Arc<RunControl> {
     let node: WeakNodeRef = dangling();
-    Arc::new(RunControl::new(node, None, Scope::new()))
+    Arc::new(RunControl::new(node, crate::engine::graph::ids::next_node_id(), Scope::new()))
 }
 
 fn slot(served: ServedList, restart: bool) -> RunSlot {

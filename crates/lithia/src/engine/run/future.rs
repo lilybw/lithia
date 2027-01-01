@@ -66,21 +66,14 @@ pub(super) enum RunState<K: NodeValue> {
 pub(crate) struct RunFuture<K: NodeValue> {
     /// The runtime its task runs on, for the fast path.
     pub(super) runtime: RuntimeKey,
-    /// Entered around every poll, so no poll clones the run's control; its target holds it.
+    /// Entered around every poll; its target is the run's control.
     pub(super) frame: Frame,
+    /// The control of its run.
+    pub(super) control: Arc<RunControl>,
     pub(super) state: RunState<K>,
     /// Whether the body emits (spec §3.6).
     pub(super) emits: bool,
     pub(super) time: TimeForLastEmission,
-}
-
-/// The control of the run `frame` belongs to.
-#[inline]
-fn run_control(frame: &Frame) -> &Arc<RunControl> {
-    match &frame.target {
-        BatchTarget::Run(control) => control,
-        _ => unreachable!("lithia: a run's frame targets its run"),
-    }
 }
 
 /// Ends the state of the run `control`, dropping its body's future.
@@ -114,7 +107,8 @@ impl<K: NodeValue> RunFuture<K> {
         let control: Arc<RunControl> = RunControl::for_run(node, identity, ended);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(identity.runtime()),
-            frame: Frame::new(BatchTarget::Run(control)),
+            frame: Frame::new(BatchTarget::Run(control.clone())),
+            control,
             state: RunState::Init,
             emits: false,
             time: TimeForLastEmission::default(),
@@ -155,12 +149,12 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>, work: &mut AfterUnlock) -> (Poll<()>, PropagationWindowTokens) {
-        let RunFuture { frame, state, emits, time, .. } = self;
+        let RunFuture { frame, control, state, emits, time, .. } = self;
         if matches!(state, RunState::Done) {
             return (Poll::Ready(()), PropagationWindowTokens::new());
         }
         let frame: &Frame = frame;
-        let control: &Arc<RunControl> = run_control(frame);
+        let control: &Arc<RunControl> = control;
         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
         if matches!(state, RunState::Item(_)) {
             control.set_waker(cx.waker());
@@ -353,9 +347,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
         task.poll_run(&mut Context::from_waker(Waker::noop()), step_work);
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
-    if let BatchTarget::Run(control) = &task.frame.target {
-        *ended_control = Some(control.clone());
-    }
+    *ended_control = Some(task.control.clone());
 }
 
 impl<K: NodeValue> Drop for RunFuture<K> {
@@ -365,7 +357,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         }
         // Dropped before finishing: the runtime shut down (spec §11.3).
         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
-        let control: &Arc<RunControl> = run_control(&self.frame);
+        let control: &Arc<RunControl> = &self.control;
         let closes: PropagationWindowTokens = match RunTaskReference::upgrade(&control.node) {
             Some(node) => protocol::lifecycle::abandon(&node, control),
             None => PropagationWindowTokens::new(),

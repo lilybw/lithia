@@ -912,7 +912,7 @@ mod tests {
                 ready(s);
                 s.body_run_state().run_in_flight = Some(RunSlot::new(
                     RunId::NONE,
-                    Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
+                    Arc::new(RunControl::new(Arc::downgrade(&whole), ids::next_node_id(), Scope::new())),
                     ServedList::new(),
                     false,
                 ));
@@ -957,7 +957,7 @@ mod tests {
     fn a_run(node: &NodeRef) -> RunSlot {
         RunSlot::new(
             RunId::NONE,
-            Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
+            Arc::new(RunControl::new(Arc::downgrade(node), ids::next_node_id(), Scope::new())),
             ServedList::new(),
             false,
         )

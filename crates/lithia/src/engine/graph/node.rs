@@ -351,12 +351,9 @@ impl dyn AnyNode {
         match (sub_node, sub_node.part_index(), outputs) {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.load(Ordering::Acquire),
             (SubNode::NODE, _, None) => self.visible_state().version.load(Ordering::Acquire),
-            (_, Some(index), Some(outputs)) => outputs.cells.get(index as usize).map_or(
-                Stamp::NONE,
-                |cell: &std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>| {
-                    cell.visible_state().version.load(Ordering::Acquire)
-                },
-            ),
+            (_, Some(index), Some(outputs)) => {
+                outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire)
+            }
             _ => self.visible_state().stamps.stamp(sub_node),
         }
     }
@@ -370,9 +367,7 @@ impl dyn AnyNode {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.store(stamp, Ordering::Release),
             (SubNode::NODE, _, None) => {}
             (_, Some(index), Some(outputs)) => {
-                if let Some(cell) = outputs.cells.get(index as usize) {
-                    cell.visible_state().version.store(stamp, Ordering::Release);
-                }
+                outputs.cells[index as usize].visible_state().version.store(stamp, Ordering::Release)
             }
             (_, Some(_), None) => self.visible_state().stamps.set_part(sub_node, stamp),
             // A stabilization alone moves a state's or an error's.

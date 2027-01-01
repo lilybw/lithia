@@ -144,7 +144,7 @@ where
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
     let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
-    let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
+    let creator: Option<NodeId> = run.as_ref().map(|r: &Arc<RunControl>| r.node_id);
     let targets: Vec<NodeRef> = targets_of(captured);
     let creator_node: Option<NodeRef> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node.upgrade());
     let id: NodeId = ids::next_node_id();
@@ -191,12 +191,12 @@ where
     if !parents.is_empty() {
         protocol::link::link(&erased, &parents);
     }
-    let keyed: bool = erased.keyed().is_some();
-    if keyed && top_level {
+    let key: Option<&KeyValue> = erased.key();
+    if key.is_some() && top_level {
         crate::engine::diag::key_outside_run(site);
     }
     let maker_lives: bool =
-        creator_node.as_ref().is_some_and(|creator: &NodeRef| join_creator(&erased, creator, keyed, site));
+        creator_node.as_ref().is_some_and(|creator: &NodeRef| join_creator(&erased, creator, key, site));
     drop(creator_node);
     if !maker_lives {
         // Made outside any run, or left behind as it is made.
@@ -320,17 +320,17 @@ fn lineage_for(
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
 /// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec
 /// §7.2, §10.1). False if the creator has ended.
-fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) -> bool {
+fn join_creator(node: &NodeRef, creator: &NodeRef, key: Option<&KeyValue>, site: &'static Site) -> bool {
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
     let held: bool = holds_creations(creator.as_node(), &guard);
     if held {
         let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
         support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
-    let alike: Vec<NodeRef> = guard.note_created(node, keyed, held);
+    let alike: Vec<NodeRef> = guard.note_created(node, key, held);
     let has_ended: bool = guard.disposed;
     drop(guard);
-    if is_duplicate(node, &alike) {
+    if key.is_some_and(|key: &KeyValue| is_duplicate(key, &alike)) {
         crate::engine::diag::duplicate_key(site);
     }
     drop(alike);
