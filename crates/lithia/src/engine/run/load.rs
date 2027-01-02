@@ -108,6 +108,8 @@ pub(crate) struct LoadTask {
     load: Arc<Load>,
     /// Entered around every poll; its target is where the load was made.
     frame: Frame,
+    /// Where the load was made.
+    origin: Arc<LoadOrigin>,
     /// The run of the body that emitted it; none for one brought from outside.
     written_in: Option<RunOfBody>,
     /// None once the task has ended.
@@ -183,6 +185,7 @@ fn take_in(
             node: Arc::downgrade(node),
             load,
             frame: Frame::new(BatchTarget::Load(origin.clone())),
+            origin: origin.clone(),
             written_in: Some(written_in),
             value: Some(value),
             polled_once: false,
@@ -223,7 +226,8 @@ pub(crate) fn first_poll_from_outside(
         runtime: fast_path::runtime_key(runtime),
         node: Arc::downgrade(node),
         load,
-        frame: Frame::new(BatchTarget::Load(origin)),
+        frame: Frame::new(BatchTarget::Load(origin.clone())),
+        origin,
         written_in: None,
         value: Some(value),
         polled_once: false,
@@ -283,13 +287,6 @@ impl LoadTask {
         Write { by: WrittenBy::Load(&self.load), output: self.load.output }
     }
 
-    fn origin(&self) -> &Arc<LoadOrigin> {
-        match &self.frame.target {
-            BatchTarget::Load(origin) => origin,
-            _ => unreachable!("lithia: a load's frame targets where it was made"),
-        }
-    }
-
     /// Fails the node the load is for with a panic's `message`, if it still awaits the load.
     fn fail(&self, node: &NodeRef, message: String) -> Option<Written> {
         let site: &'static Site = node.site_of(self.load.output);
@@ -305,7 +302,7 @@ impl LoadTask {
     fn land(&self, node: &NodeRef, value: Option<AnyValue>) -> Option<Written> {
         let Some(value) = value else { return self.write().ends_without_value(node.as_node(), None) };
         // The value's comparator is the user's code, whose panic fails the node as the load's own does.
-        match catch_unwind(AssertUnwindSafe(|| write_value(node, &self.write(), value, None))) {
+        match catch_unwind(AssertUnwindSafe(|| write_value(node, &self.write(), value))) {
             Ok(written) => written,
             Err(panic) => self.fail(node, panic_message(&*panic)),
         }
@@ -317,7 +314,7 @@ impl LoadTask {
         let polled: (LoadPoll, PolledEmits) = context::entered(&self.frame, || {
             // An emit in the value's own code to what the load is for is an item of the load, and any other a write of the
             // body's run, which goes on in this task (spec §3.6).
-            let run: Option<&Arc<RunControl>> = self.origin().run.as_ref();
+            let run: Option<&Arc<RunControl>> = self.origin.run.as_ref();
             let sink: Option<EmitCollector> =
                 run.zip(self.written_in).map(|(run, written_in): (&Arc<RunControl>, RunOfBody)| {
                     EmitCollector::load(node.clone(), run.clone(), written_in, self.load.clone())
@@ -345,7 +342,7 @@ impl LoadTask {
     fn starts_in(&self, node: &NodeRef, windows: &ServedPropagationWindows) -> (HeldWindows, PropagationWindowTokens) {
         let mut windows: ServedPropagationWindows = windows.clone();
         let mut of_other_scopes: ServedPropagationWindows = ServedPropagationWindows::new();
-        for (made_in, writers) in &self.origin().windows {
+        for (made_in, writers) in &self.origin.windows {
             let mut landed: bool = false;
             for (window, joined) in &mut windows {
                 if Arc::ptr_eq(&window.scope, &made_in.scope) {
@@ -386,11 +383,11 @@ impl LoadTask {
             }
         };
         let lands: bool = written.as_ref().is_some_and(|written: &Written| written.landed.is_some());
-        let run: Option<RunId> = self.origin().run.as_ref().map(|run: &Arc<RunControl>| run.id());
+        let run: Option<RunId> = self.origin.run.as_ref().map(|run: &Arc<RunControl>| run.id());
         let is_last: bool = (emits.own_value || (lands && self.load.output.is_none()))
             && ending::note_emission(node.as_node(), &node.scheduling().lock(), run, Some(&self.load));
         let next: Option<Box<LoadTask>> = written.as_mut().and_then(|written: &mut Written| written.next.take());
-        let origin: &Arc<LoadOrigin> = self.origin();
+        let origin: &Arc<LoadOrigin> = &self.origin;
         let landed: Stamp = written.as_ref().and_then(|written: &Written| written.landed).unwrap_or_default();
         let mut item: Option<OwnItem<'_>> = None;
         if origin.run.is_some() {
@@ -440,7 +437,7 @@ impl LoadTask {
     fn poll_load(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
-        let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
+        let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin.scope);
         // The one reference of this poll: `settled` may return once it is gone (spec §11.3).
         let Some(node) = RunTaskReference::upgrade(&self.node) else {
             self.value = None;

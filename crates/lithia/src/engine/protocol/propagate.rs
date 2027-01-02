@@ -349,16 +349,16 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     })
 }
 
-/// Propagation windows a `batches: WHOLE` node lets become ready while it waits before it runs on them anyway.
-pub(crate) const WHOLE_PROPAGATION_WINDOWS_BOUND: u32 = 64;
-
-/// Whether a `batches: WHOLE` node still waits for a propagation window that has reached it to become ready.
+/// Whether a `batches: WHOLE` node with no run in flight still waits for a propagation window that has reached it.
 #[inline(always)]
 pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
+    let either_end_waits: fn((&OpenEntry, &OpenEntry)) -> bool = |(oldest, newest): (&OpenEntry, &OpenEntry)| {
+        !oldest.owed_releases.is_empty() || !newest.owed_releases.is_empty()
+    };
+    // From both ends: what still waits is near one of them, the oldest under a slow parent, the newest as parents catch up.
     node.identity().shape.whole_batches()
         && sched.run_state().is_some_and(|runs: &RunSchedule| {
-            runs.whole_deferred < WHOLE_PROPAGATION_WINDOWS_BOUND
-                && runs.entries.values().any(|entry: &OpenEntry| !entry.owed_releases.is_empty())
+            runs.run_in_flight.is_none() && runs.entries.values().zip(runs.entries.values().rev()).any(either_end_waits)
         })
 }
 
@@ -488,15 +488,7 @@ pub(super) fn decide(
     }
     entry.due.insert(RunReason::RUNNABLE);
     let reflow_only: bool = entry.reflow_only(ran_at);
-    let mut whole_wait: bool = whole_propagation_windows_wait(node.as_node(), sched);
-    if whole_wait && sched.body_run_state().run_in_flight.is_none() {
-        // Input that never pauses would keep it waiting: past the bound it runs on what is ready.
-        sched.body_run_state().whole_deferred += 1;
-        if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {
-            work.diags.push(DiagnosticAfterUnlock::WholePropagationWindowsBound { site: node.identity().site });
-            whole_wait = false;
-        }
-    }
+    let whole_wait: bool = whole_propagation_windows_wait(node.as_node(), sched);
     match sched.body_run_state().run_in_flight.as_mut() {
         // Under `batches: WHOLE`, the last propagation window to become ready starts the run (or `settle` does).
         None if whole_wait => false,
@@ -554,9 +546,6 @@ pub(super) fn join_run(
     let Some(entry) = sched.body_run_state().entries.remove(&window) else {
         return false;
     };
-    if sched.body_run_state().entries.is_empty() {
-        sched.body_run_state().whole_deferred = 0;
-    }
     moved_on(node, sched, work);
     let carry: Stamp = entry_carry(node.as_node(), &entry);
     let OpenEntry { window, writers, children_counted, .. } = entry;
@@ -588,9 +577,6 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
     let Some(entry) = sched.body_run_state().entries.remove(&window) else {
         return;
     };
-    if sched.body_run_state().entries.is_empty() {
-        sched.body_run_state().whole_deferred = 0;
-    }
     moved_on(node, sched, work);
     queue_whole(node, sched, work);
     match sched.body_run_state().owed_mut(window) {
@@ -677,7 +663,7 @@ pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, Propagatio
         .map(|(id, _): (&PropagationWindowId, &OpenEntry)| *id)
         .collect();
     for window in ready {
-        if sched.body_run_state().entries.contains_key(&window) && decide(node, sched, window, work) {
+        if decide(node, sched, window, work) {
             work.spawns.push(node.clone());
         }
     }
@@ -806,6 +792,27 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_writer_disposed_of_before_its_rerun_keeps_no_window() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let writer: DerivedHandle<u32> = derived_running(&[], || 0, Options::new(Policies::new()));
+        let node: NodeRef = writer.node.erased();
+        let cut_in: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
+        node.scheduling().lock().cut_reruns_owed.note_cut();
+        let rerun: CutRerun = CutRerun {
+            node: Arc::downgrade(&node),
+            window: Arc::downgrade(&cut_in),
+            writers: WriterSet::default(),
+            run_at_cut: RunId::NONE,
+            reasons_outlasting_a_failure: RunReason::empty(),
+        };
+        crate::dispose(&writer);
+        rerun_cut(rerun);
+        assert_eq!(Arc::strong_count(&cut_in), 1, "the handle on the node would keep the window");
+    }
+
+    #[test]
     fn a_failure_through_the_parents_is_kept_while_its_causes_stay_the_same() {
         let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
@@ -912,7 +919,7 @@ mod tests {
                 ready(s);
                 s.body_run_state().run_in_flight = Some(RunSlot::new(
                     RunId::NONE,
-                    Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
+                    Arc::new(RunControl::new(Arc::downgrade(&whole), ids::next_node_id(), Scope::new())),
                     ServedList::new(),
                     false,
                 ));
@@ -933,11 +940,6 @@ mod tests {
             entry(s, RunReason::empty(), true);
         };
         assert_eq!(run(&whole, &waiting), (0, false), "a propagation window still on its way");
-        let given_up = |s: &mut SchedulingState| {
-            waiting(s);
-            s.body_run_state().whole_deferred = WHOLE_PROPAGATION_WINDOWS_BOUND;
-        };
-        assert_eq!(run(&whole, &given_up), (1, true), "waited past the bound");
     }
 
     /// Opens an entry of a new propagation window in `sched`, with what makes its node due and the newest change it
@@ -957,7 +959,7 @@ mod tests {
     fn a_run(node: &NodeRef) -> RunSlot {
         RunSlot::new(
             RunId::NONE,
-            Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
+            Arc::new(RunControl::new(Arc::downgrade(node), ids::next_node_id(), Scope::new())),
             ServedList::new(),
             false,
         )
@@ -1165,43 +1167,23 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_batches_node_waits_for_an_propagation_window_on_its_way_only_while_it_has_no_run_and_for_a_bounded_time()
-    {
+    fn a_whole_batches_node_waits_for_a_propagation_window_on_its_way_only_while_it_has_no_run() {
         let whole: SourceHandle<u32> = source_with(Policies::new().batches(batches::WHOLE));
         let node: NodeRef = whole.node.erased();
-        let decided = |sched: &mut SchedulingState| -> (bool, usize) {
+        let decided = |sched: &mut SchedulingState| -> bool {
             let window: PropagationWindowId = open(sched, RunReason::FIRST, Stamp::NONE, false);
             let mut work: AfterUnlock = AfterUnlock::default();
             let queued: bool = decide(&node, sched, window, &mut work);
-            let bounded: usize = work
-                .diags
-                .iter()
-                .filter(|diag: &&DiagnosticAfterUnlock| {
-                    matches!(diag, DiagnosticAfterUnlock::WholePropagationWindowsBound { .. })
-                })
-                .count();
             work.spawns.clear();
             drain(&mut work);
-            (queued, bounded)
+            queued
         };
-        // Another propagation window is still on its way: it waits, and counts it.
+        // Another propagation window is still on its way: it waits.
         let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         open(&mut sched, RunReason::empty(), Stamp::NONE, true);
-        assert_eq!(decided(&mut sched), (false, 0));
-        assert_eq!(sched.body_run_state().whole_deferred, 1);
-        // Past the bound it runs on what is ready, and says so.
-        sched.body_run_state().whole_deferred = WHOLE_PROPAGATION_WINDOWS_BOUND - 1;
-        assert_eq!(decided(&mut sched), (true, 1));
-        // Nothing is on its way: it runs, and counts nothing.
-        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
-        assert_eq!(decided(&mut sched), (true, 0));
-        assert_eq!(sched.body_run_state().whole_deferred, 0);
-        // A run in flight is the one the propagation window waits for, and counts nothing.
-        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
-        open(&mut sched, RunReason::empty(), Stamp::NONE, true);
-        sched.body_run_state().run_in_flight = Some(a_run(&node));
-        assert_eq!(decided(&mut sched), (false, 0));
-        assert_eq!(sched.body_run_state().whole_deferred, 0);
+        assert!(!decided(&mut sched));
+        // Nothing is on its way: it runs.
+        assert!(decided(&mut SchedulingState::with_run_state()));
     }
 
     #[test]

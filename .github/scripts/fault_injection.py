@@ -116,16 +116,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "W3", "A written node's release reaching every subscriber it has at release time, not those its framing "
         "counted, the readers of the sub-nodes it changed, so a reader of another sub-node is released too (spec §7.6)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
-        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().expect(\"each release was framed above\");\n",
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().expect(\"each release was framed above\");\n"
         "            let readers: Readers = node.scheduling().readers(&SubNodesChanged::Every);\n",
         "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
-    ),
-    FaultInjectionTest(
-        "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {\n",
-        "        if sched.body_run_state().whole_deferred >= u32::MAX {\n",
-        "edge", "a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long",
     ),
     FaultInjectionTest(
         "F1", "The fast path keeping runs of another runtime", "crates/lithia/src/engine/exec/fast_path.rs",
@@ -1176,18 +1170,17 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops "
         "itself (spec §3.6, §8)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
-        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
-        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
+        "crates/lithia/src/engine/run/emit.rs",
+        "    displaced.release(node.identity().runtime());\n    written\n",
+        "    node.scheduling().current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
+        "    displaced.release(node.identity().runtime());\n    written\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     FaultInjectionTest(
-        "O3", "An emit of a node's own value not compared by the node's `equals`, as a returned value is (spec §3.6, §6.4)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "        compare(self, self.body.value(), None, next, equals.as_ref())\n",
-        "        let _ = equals;\n"
-        "        compare(self, self.body.value(), None, next, None)\n",
+        "O3", "An emitted or returned value of a node's own not compared by the node's `equals` (spec §3.6, §6.4)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        |value: &K| -> Comparison { compare(node, cell, None, value, equals.as_ref()) },\n",
+        "        |value: &K| -> Comparison { let _ = &equals; compare(node, cell, None, value, None) },\n",
         "edge", "a_node_emit_equal_to_the_value_changes_nothing",
     ),
     FaultInjectionTest(
@@ -1397,8 +1390,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "G56", "A change a run took in waiting for the run alone, so its window settles before the first poll of a load "
         "the run handed over (spec §7.2)",
         "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
-        "        if of_the_first_polls.is_none() || of_a_run",
-        "        if of_the_first_polls.is_none() || of_a_run.is_none() || of_a_run",
+        "                !of_a_run.as_deref_mut()",
+        "                of_a_run.is_some() && !of_a_run.as_deref_mut()",
         "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
     ),
     FaultInjectionTest(
@@ -1842,10 +1835,10 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun "
         "for any output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
-        "                    cell.visible_state().version.load(Ordering::Acquire)\n",
-        "                    self.visible_state().version.load(Ordering::Acquire).max(\n"
-        "                        cell.visible_state().version.load(Ordering::Acquire),\n"
-        "                    )\n",
+        "                outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire)\n",
+        "                self.visible_state().version.load(Ordering::Acquire).max(\n"
+        "                    outputs.cells[index as usize].visible_state().version.load(Ordering::Acquire),\n"
+        "                )\n",
         "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     FaultInjectionTest(

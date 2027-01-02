@@ -67,7 +67,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   Once they no longer fail it, the node reruns if a parent changed since its last run started, if that run failed, or
   if the failure prevented one the stamps don't ask for, a reflow or a forced rerun (`prevented`); otherwise it shows
   what it does by itself, without a run. A cut writer's rerun is no forced rerun in this sense;
-- `batches: WHOLE`: a node defers its run while another of its entries waits, up to a bound;
+- `batches: WHOLE`: a node defers its run while another of its entries waits;
 - creator order: a created node waits, registered with its creator, while the creator may still
   replace it, and is woken when the creator settles, starts or ends a run;
 - disposal: ghosts under each one's write lock, their entries, handovers and runs retired, `disposed =
@@ -277,7 +277,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `RecoversWhileItRuns` | An action property: a run in flight that is asked to begin again as the parents recover shows them failed no more. |
 | `RecoveriesLetReflowsWait` | An action property: and is asked to only for a change it has yet to read, not for a reflow that waits for it (7.2). Not for the models with cuts, whose prevented rerun is owed too. |
 | `OwnFailureRetried` | An action property: nor is it left with a failure of its own from before they recovered. |
-| `WholeTogether` | A `batches: WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
+| `WholeTogether` | A `batches: WHOLE` node's run leaves no entry of it waiting. |
 | `CreatorFirst` | A created node's run never starts while its creator may still replace or keep it. |
 | `ReflowRan` | When the scope's count is zero, every reflowed node has run since its last reflow; a node's reflow of itself from its body asks no run of it. |
 | `CutsNeedCycles` | Every cut decided or queued names, on its chain, a writer whose body writes or reflows a node other than itself, at or above the cut node: a cut needs a write cycle, and a node reflowed from its own body is not cut (7.4, Case W). |
@@ -334,9 +334,9 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCWaitingRecovers` | An async node and its parent (`resilience: NONE`), in one order of events: a reflow of the node, a write that may fail the parent, a second reflow, which waits for the run of the first, and a write by which the parent recovers. | 18 492 |
 | `MCRecoverOwn` | The same nodes, of which the child may panic too, under a reflow of it, a write, and another once that has settled: a child that failed by itself, and which its parent then fails as well, runs again as that recovers to an equal value. | 38 412 |
 | `MCRecoverPrevented` | The same nodes under a write, a reflow of the child and a write that waits for the reflow's window: the failure can prevent the reflow, in the child's decision or as its run would start, and the reflow is owed once the node recovers. | 16 827 |
-| `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
+| `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 493 007 |
 | `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
-| `MCCreatorFramed` | The same with the created node under `batches: WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
+| `MCCreatorFramed` | The same with the created node under `batches: WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 89 779 |
 | `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 746 032 |
 | `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 28 092 |
 | `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 46 010 |
@@ -1516,7 +1516,7 @@ The tables' rules are kept as FI tests in
 [`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 129 of
 the 160 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
 quick` runs each against the quick tier. That tier misses S5 and S35, an absorbed change that joins a handover, which
-`MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states. Each row's depth is the shallowest tried that
+`MCWhole` and `MCCutAbsorb` reach only after 234 504 and 78 580 states. Each row's depth is the shallowest tried that
 catches its model's first rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. `docs/VERIFICATION.md` gives
 the tier's time.
 

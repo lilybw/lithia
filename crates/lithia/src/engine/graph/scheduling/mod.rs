@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
-use crate::engine::graph::keyed::{self, KeyedSet};
+use crate::engine::graph::keyed::{self, Key, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::load::Load;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers, WeakNodeRef};
@@ -126,8 +126,6 @@ pub(crate) struct RunSchedule {
     /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
     /// node is looked at each time it may have come to rest (spec §10.5).
     pub(crate) lost_parents: Option<Box<LostParents>>,
-    /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
-    pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::engine::diag::RateWindow,
 }
@@ -142,7 +140,6 @@ impl RunSchedule {
             ran_at: Stamp::NONE,
             owes_a_run: false,
             lost_parents: None,
-            whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }
     }
@@ -167,8 +164,8 @@ pub(crate) struct CreatorState {
     pub(crate) cut_rerun_windows: PropagationWindows,
 }
 
-/// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
-/// is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
+/// A node's scheduling lock, held; lithia's tests and `test-util` builds, in debug, check its invariants (spec §11.4)
+/// as it is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
 
 impl std::ops::Deref for SchedulingLockGuard<'_> {
@@ -187,7 +184,7 @@ impl std::ops::DerefMut for SchedulingLockGuard<'_> {
 
 impl Drop for SchedulingLockGuard<'_> {
     fn drop(&mut self) {
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, any(test, feature = "test-util")))]
         if !std::thread::panicking() {
             self.0.check();
         }
@@ -219,7 +216,7 @@ impl SchedulingState {
 
 impl SchedulingState {
     /// Panics unless the invariants of what the lock guards hold, each of which its assertion names.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, any(test, feature = "test-util")))]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
             return;
@@ -242,8 +239,14 @@ impl SchedulingState {
             runs.run_in_flight.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
         let waiting: &[ServedPropagationWindow] =
             runs.first_polls_due.as_deref().map_or(&[], |due: &FirstPollsDue| due.served.as_slice());
-        for record in served.iter().chain(&runs.handover).chain(waiting) {
-            assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
+        for list in [served, runs.handover.as_slice(), waiting] {
+            assert!(
+                list.is_sorted_by(|a: &ServedPropagationWindow, b: &ServedPropagationWindow| a.window.id < b.window.id),
+                "lithia: served propagation windows out of window order"
+            );
+            for record in list {
+                assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
+            }
         }
         assert!(
             runs.first_poll_is_due() || waiting.is_empty(),
@@ -439,13 +442,13 @@ impl SchedulingState {
 
     /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;
     /// returns the keyed nodes created before whose key hashes alike, to check for a duplicate.
-    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool, held: bool) -> Vec<NodeRef> {
+    pub(crate) fn note_created(&mut self, node: &NodeRef, key: Option<&Key>, held: bool) -> Vec<NodeRef> {
         crate::testing::trace::note_created(&mut self.trace, node);
         if !held {
             return Vec::new();
         }
-        if keyed {
-            keyed::note_fresh(self, node)
+        if let Some(key) = key {
+            keyed::note_fresh(self, key.hash, node)
         } else {
             self.creations_mut().generation.push(node.clone());
             Vec::new()

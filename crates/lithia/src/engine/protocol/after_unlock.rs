@@ -167,51 +167,14 @@ impl AfterUnlock {
             self.drop_after_unlock.push(node);
         }
     }
-
-    pub(super) fn is_drained(&self) -> bool {
-        let AfterUnlock {
-            releases,
-            spawns,
-            wakes,
-            dropped_loads,
-            closes,
-            diags,
-            drop_after_unlock,
-            released,
-            resumes,
-            child_window_reruns,
-            cut_reruns,
-            cut_rerun_windows,
-            stabilized,
-            may_rest,
-            ends,
-        }: &AfterUnlock = self;
-        releases.is_empty()
-            && spawns.is_empty()
-            && wakes.is_empty()
-            && dropped_loads.is_empty()
-            && closes.is_empty()
-            && diags.is_empty()
-            && drop_after_unlock.is_empty()
-            && may_rest.is_empty()
-            && ends.is_none()
-            && released.is_empty()
-            && resumes.is_empty()
-            && child_window_reruns.is_empty()
-            && cut_reruns.is_empty()
-            && cut_rerun_windows.is_empty()
-            && stabilized.is_empty()
-    }
 }
 
 impl Drop for AfterUnlock {
     /// Carries out what it still holds, so a panic through a step cannot leave a scope unsettled.
     fn drop(&mut self) {
-        if self.is_drained() {
-            return;
+        if std::thread::panicking() {
+            drain_returning_tokens(self).close();
         }
-        debug_assert!(std::thread::panicking(), "lithia: protocol work dropped undrained");
-        drain_returning_tokens(self).close();
     }
 }
 
@@ -386,7 +349,7 @@ mod tests {
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
         let node: WeakNodeRef = crate::engine::graph::node::dangling();
-        Arc::new(RunControl::new(node, None, Scope::new()))
+        Arc::new(RunControl::new(node, crate::engine::graph::ids::next_node_id(), Scope::new()))
     }
 
     /// What a step holds references to: a node, two run controls and three propagation windows of one scope.
@@ -477,61 +440,6 @@ mod tests {
             }));
             assert!(filled.is_err());
             counted.returned();
-        }
-    }
-
-    #[test]
-    fn a_step_is_drained_only_while_every_part_of_it_is_empty() {
-        let counted: Counted = Counted::new();
-        let node: NodeRef = counted.node();
-        type Fill<'a> = Box<dyn Fn(&mut AfterUnlock) + 'a>;
-        let parts: Vec<(&str, Fill<'_>)> = vec![
-            ("releases", Box::new(|work: &mut AfterUnlock| work.release(counted.release()))),
-            ("spawns", Box::new(|work: &mut AfterUnlock| work.spawns.push(counted.node()))),
-            ("wakes", Box::new(|work: &mut AfterUnlock| work.wakes.push(counted.controls[0].clone()))),
-            (
-                "closes",
-                Box::new(|work: &mut AfterUnlock| {
-                    counted.windows[0].open_token();
-                    work.closes.add(counted.windows[0].clone(), 1);
-                }),
-            ),
-            (
-                "diags",
-                Box::new(|work: &mut AfterUnlock| {
-                    work.diags.push(DiagnosticAfterUnlock::Superseded { site: &SITE, run: RunId::NONE })
-                }),
-            ),
-            ("keep", Box::new(|work: &mut AfterUnlock| work.drop_after_unlock.push(counted.node()))),
-            ("released", Box::new(|work: &mut AfterUnlock| work.released.push(counted.node()))),
-            ("resumes", Box::new(|work: &mut AfterUnlock| work.resumes.push(Arc::downgrade(&node)))),
-            (
-                "cut_reruns",
-                Box::new(|work: &mut AfterUnlock| {
-                    node.scheduling().lock().cut_reruns_owed.note_cut();
-                    work.cut_reruns.push(CutRerun {
-                        node: Arc::downgrade(&node),
-                        window: std::sync::Weak::new(),
-                        writers: WriterSet::default(),
-                        run_at_cut: RunId::NONE,
-                        reasons_outlasting_a_failure: crate::engine::graph::scheduling::entries::RunReason::empty(),
-                    });
-                }),
-            ),
-            (
-                "stabilized",
-                Box::new(|work: &mut AfterUnlock| {
-                    work.stabilized(node.as_node(), crate::engine::graph::ids::next_stamp())
-                }),
-            ),
-        ];
-        for (name, fill) in parts {
-            let mut work: AfterUnlock = AfterUnlock::default();
-            assert!(work.is_drained());
-            fill(&mut work);
-            assert!(!work.is_drained(), "{name} holds something");
-            // Left undrained on purpose: only the check is under test.
-            std::mem::forget(work);
         }
     }
 

@@ -92,7 +92,7 @@ impl OpenEntriesByPropagationWindow {
         self.0.iter().map(|(id, _): &(PropagationWindowId, OpenEntry)| id)
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = &OpenEntry> {
+    pub(crate) fn values(&self) -> impl DoubleEndedIterator<Item = &OpenEntry> {
         self.0.iter().map(|(_, entry): &(PropagationWindowId, OpenEntry)| entry)
     }
 }
