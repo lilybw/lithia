@@ -300,9 +300,9 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "M7", "A keyed node about to end that its maker's batch refreshes and doesn't hold: it ends on old captures (spec §6.2)",
         "crates/lithia/src/engine/protocol/batch.rs",
         "    let (weak, kept): (WeakNodeRef, HeldAsByAHandle) = (Arc::downgrade(node), HeldAsByAHandle::new(node.clone(), None));\n"
-        "    record(move |batch: &mut Batch| {\n        batch.refreshes.push(weak);\n        batch.kept.push(kept);\n    });\n",
+        "    record(move |batch: &mut Batch| {\n        batch.seeds.push((weak, Seed::Rerun));\n        batch.kept.push(kept);\n    });\n",
         "    let weak: WeakNodeRef = Arc::downgrade(node);\n"
-        "    record(move |batch: &mut Batch| batch.refreshes.push(weak));\n",
+        "    record(move |batch: &mut Batch| batch.seeds.push((weak, Seed::Rerun)));\n",
         "loom", "a_page_that_runs_beside_the_last_emission_of_its_keyed_node_has_one_that_ran_on_its_captures",
     ),
     FaultInjectionTest(

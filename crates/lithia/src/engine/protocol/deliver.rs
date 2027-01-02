@@ -10,10 +10,9 @@ use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::graph::ids::{self, NodeId, PropagationWindowId, Stamp, WriterId};
-use crate::engine::graph::node::{NodeRef, Readers};
+use crate::engine::graph::node::{NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
-use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
@@ -45,8 +44,8 @@ pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
 type Written = smallvec::SmallVec<[(NodeRef, Stamp, SubNodesChanged); 1]>;
 
 /// Live nodes of `list` by id, once each, with the newest stamp recorded for each.
-pub(super) fn upgrade_sorted(mut list: Vec<(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp)>) -> Upgraded {
-    list.sort_by_key(|(_, id, _): &(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp)| *id);
+pub(super) fn upgrade_sorted(mut list: Vec<(WeakNodeRef, NodeId, Stamp)>) -> Upgraded {
+    list.sort_by_key(|(_, id, _): &(WeakNodeRef, NodeId, Stamp)| *id);
     let mut out: Upgraded = Upgraded::with_capacity(list.len());
     for (weak, id, stamp) in list {
         match out.last_mut() {
@@ -63,7 +62,7 @@ pub(super) fn upgrade_sorted(mut list: Vec<(crate::engine::graph::node::WeakNode
 
 /// Live written nodes of `list` by id, once each, with the newest stamp and every sub-node their writes changed.
 fn upgrade_writes(mut list: Changed) -> Written {
-    list.sort_by_key(|(_, id, _, _): &(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp, SubNodesChanged)| *id);
+    list.sort_by_key(|(_, id, _, _): &(WeakNodeRef, NodeId, Stamp, SubNodesChanged)| *id);
     let mut out: Written = Written::with_capacity(list.len());
     for (weak, id, stamp, sub_nodes) in list {
         match out.last_mut() {
@@ -78,14 +77,6 @@ fn upgrade_writes(mut list: Changed) -> Written {
             }
         }
     }
-    out
-}
-
-pub(super) fn upgrade_nodes(list: Vec<crate::engine::graph::node::WeakNodeRef>) -> Vec<NodeRef> {
-    let mut out: Vec<NodeRef> =
-        list.into_iter().filter_map(|weak: crate::engine::graph::node::WeakNodeRef| weak.upgrade()).collect();
-    out.sort_by_key(|node: &NodeRef| node.identity().id);
-    out.dedup_by_key(|node: &mut NodeRef| node.identity().id);
     out
 }
 
@@ -149,10 +140,10 @@ fn deliver_framed(
         return;
     }
     // Kept until this returns, with every change on its way.
-    let Batch { writes, reflows, creations, refreshes, lost_parents, defers, kept: _kept }: Batch = batch;
+    let Batch { writes, reflows, seeds, defers, kept: _kept }: Batch = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
-    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && refreshes.is_empty() && lost_parents.is_empty());
-    let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
+    let any_seeded: bool = !(reflows.is_empty() && seeds.is_empty());
+    let framing: Framing = if any_seeded && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
     // source is `Ready`, with no error, but for what a load brought from outside changes: a write that ends neither a wait
@@ -185,14 +176,14 @@ fn deliver_framed(
     }
     // Rare, so kept in a plain list; the live ones are held inline.
     let reflows: Upgraded = upgrade_sorted(reflows);
-    let creations: Vec<NodeRef> = upgrade_nodes(creations);
-    let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
-    for (child, _, _) in &lost_parents {
-        if let Some(child) = child.upgrade() {
-            last_item::delivered(&child);
-        }
+    let lost = |seed: &Seed| matches!(seed, Seed::WaitingInput(..));
+    let mut seeds: Vec<(NodeRef, Seed)> =
+        seeds.into_iter().filter_map(|(node, seed): (WeakNodeRef, Seed)| Some((node.upgrade()?, seed))).collect();
+    // New nodes, then refreshed ones, then those that lost a parent, each by id.
+    seeds.sort_by_key(|(node, seed): &(NodeRef, Seed)| (lost(seed), *seed == Seed::Rerun, node.identity().id));
+    for (child, _) in seeds.iter().filter(|(_, seed): &&(NodeRef, Seed)| lost(seed)) {
+        last_item::delivered(child);
     }
-    let lost_parents: Upgraded = upgrade_sorted(lost_parents);
     let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (window, _) in targets {
@@ -229,19 +220,11 @@ fn deliver_framed(
                 held.push((node.identity().id, window.id));
             }
         };
-        for node in &creations {
-            note(node, seed(node, window, &seed_writers, Seed::First, &mut work));
-            seeded(node, &mut work);
-        }
-        for node in &refreshes {
-            // A reclaimed node reruns on new captures, seeded like a creation.
-            note(node, seed(node, window, &seed_writers, Seed::Rerun, &mut work));
-            seeded(node, &mut work);
-        }
-        for (node, newest) in &lost_parents {
-            // No writer's change: one that hasn't run on the parent's last change does, and one its parents fail fails.
-            let lost: Seed = Seed::WaitingInput(*newest, RunReason::empty());
-            note(node, seed(node, window, &WriterSet::new(), lost, &mut work));
+        for (node, kind) in &seeds {
+            // A loss is no writer's change: one that hasn't run on the parent's last change does, and one its parents
+            // fail fails.
+            let writers: &WriterSet = if lost(kind) { &WriterSet::new() } else { &seed_writers };
+            note(node, seed(node, window, writers, *kind, &mut work));
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
@@ -308,7 +291,10 @@ fn deliver_framed(
         release_children(root.as_node(), readers, window.id, carry, &WriterSet::new(), origin, &mut work);
         work.drop_after_unlock.push(root);
     }
-    for node in creations.iter().chain(refreshes.iter()) {
+    // A node that lost several parents is looked at once: its seeds above merged their stamps.
+    seeds.dedup_by_key(|(node, seed): &mut (NodeRef, Seed)| (node.identity().id, std::mem::discriminant(seed)));
+    let first_lost: usize = seeds.partition_point(|(_, seed): &(NodeRef, Seed)| !lost(seed));
+    for (node, _) in &seeds[..first_lost] {
         evaluate_ready_entries(node, &held, &mut work);
     }
     for (node, _) in &reflows {
@@ -316,7 +302,7 @@ fn deliver_framed(
             evaluate_ready_entries(node, &held, &mut work);
         }
     }
-    for (node, _) in &lost_parents {
+    for (node, _) in &seeds[first_lost..] {
         evaluate_ready_entries(node, &held, &mut work);
         look_for_rest(node, &node.scheduling().lock(), &mut work);
     }
@@ -325,11 +311,10 @@ fn deliver_framed(
             targets.iter().map(|(window, _): &(Arc<PropagationWindow>, WriterSet)| window.clone()).collect();
         attach_defers(windows, defers);
     }
-    // Each held until the drain only if it is the last reference; what the batch changed is kept beyond it (spec §10.1).
-    for (node, _) in lost_parents {
-        work.drop_after_unlock(node);
-    }
-    for node in creations {
+    // Each held until the drain only if it is the last reference, those that lost a parent first; what the batch
+    // changed is kept beyond it (spec §10.1).
+    seeds.rotate_left(first_lost);
+    for (node, _) in seeds {
         work.drop_after_unlock(node);
     }
     drain(&mut work);

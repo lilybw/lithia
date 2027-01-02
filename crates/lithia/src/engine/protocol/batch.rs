@@ -12,9 +12,11 @@ use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
+use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::handles::HeldAsByAHandle;
+use crate::engine::protocol::propagate::Seed;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
@@ -37,12 +39,8 @@ pub(crate) struct Batch {
     pub(crate) writes: Changed,
     /// Reflow targets and the stamp each reflow took.
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
-    /// New derived and async source nodes.
-    pub(crate) creations: Vec<WeakNodeRef>,
-    /// Reclaimed keyed nodes whose captures changed, which rerun.
-    pub(crate) refreshes: Vec<WeakNodeRef>,
-    /// Nodes that lost a parent, and the newest change of it that each reads: it reruns none that ran on that.
-    pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
+    /// Nodes seeded though nothing they read was written: new ones, refreshed ones and those that lost a parent.
+    pub(super) seeds: Vec<(WeakNodeRef, Seed)>,
     pub(crate) defers: Vec<Deferred>,
     /// The nodes written, reflowed and refreshed above.
     pub(crate) kept: KeptForDelivery,
@@ -54,22 +52,15 @@ type KeptForDelivery = smallvec::SmallVec<[HeldAsByAHandle; 2]>;
 
 impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
-        self.writes.is_empty()
-            && self.reflows.is_empty()
-            && self.creations.is_empty()
-            && self.refreshes.is_empty()
-            && self.lost_parents.is_empty()
-            && self.defers.is_empty()
+        self.writes.is_empty() && self.reflows.is_empty() && self.seeds.is_empty() && self.defers.is_empty()
     }
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, refreshes, lost_parents, defers, kept }: Batch = more;
+        let Batch { writes, reflows, seeds, defers, kept }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
-        self.creations.extend(creations);
-        self.refreshes.extend(refreshes);
-        self.lost_parents.extend(lost_parents);
+        self.seeds.extend(seeds);
         self.defers.extend(defers);
         self.kept.extend(kept);
     }
@@ -99,7 +90,9 @@ impl Drop for ClosureCreations {
             .try_with(|list: &RefCell<Vec<WeakNodeRef>>| std::mem::take(&mut *list.borrow_mut()))
             .unwrap_or_default();
         if !creations.is_empty() {
-            let batch: Batch = Batch { creations, ..Batch::default() };
+            let seeds: Vec<(WeakNodeRef, Seed)> =
+                creations.into_iter().map(|node: WeakNodeRef| (node, Seed::First)).collect();
+            let batch: Batch = Batch { seeds, ..Batch::default() };
             crate::engine::protocol::deliver::deliver_outside(batch, &scope::foreign_task_scope());
         }
     }
@@ -148,7 +141,7 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 pub(crate) fn record_refresh(node: &NodeRef) {
     let (weak, kept): (WeakNodeRef, HeldAsByAHandle) = (Arc::downgrade(node), HeldAsByAHandle::new(node.clone(), None));
     record(move |batch: &mut Batch| {
-        batch.refreshes.push(weak);
+        batch.seeds.push((weak, Seed::Rerun));
         batch.kept.push(kept);
     });
 }
@@ -158,11 +151,14 @@ pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
     if children.is_empty() {
         return;
     }
-    let lost: Vec<(WeakNodeRef, NodeId, Stamp)> = children
+    // One that has run on that change doesn't run again.
+    let lost: Vec<(WeakNodeRef, Seed)> = children
         .iter()
-        .map(|(child, newest): &(NodeRef, Stamp)| (Arc::downgrade(child), child.identity().id, *newest))
+        .map(|(child, newest): &(NodeRef, Stamp)| {
+            (Arc::downgrade(child), Seed::WaitingInput(*newest, RunReason::empty()))
+        })
         .collect();
-    record(move |batch: &mut Batch| batch.lost_parents.extend(lost));
+    record(move |batch: &mut Batch| batch.seeds.extend(lost));
 }
 
 /// Records a reflow in the current batch, or delivers it at once.
@@ -187,7 +183,7 @@ pub(crate) fn record_creation(node: &NodeRef) {
             CLOSURE_CREATIONS.with(|list: &RefCell<Vec<WeakNodeRef>>| list.borrow_mut().push(weak));
             return None;
         }
-        record_in(here.frame, move |batch: &mut Batch| batch.creations.push(weak))
+        record_in(here.frame, move |batch: &mut Batch| batch.seeds.push((weak, Seed::First)))
     });
     deliver_detached(detached);
 }
