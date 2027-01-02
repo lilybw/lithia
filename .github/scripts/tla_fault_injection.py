@@ -73,7 +73,9 @@ class DisabledPart:
 
 
 # Empty unless a spec is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = []
+DISABLED: list[DisabledPart] = [
+    DisabledPart(part="Lifetimes.tla", reason="what keeps a replaced node is being changed"),
+]
 
 
 def lines(*parts: str) -> str:
