@@ -24,6 +24,7 @@ pub(crate) mod flags {
     pub(crate) const LAST_EMISSION_OUT: u32 = 16;
     /// Its edge count includes one of its own: an async source, made outside any body, until its block ends (spec §10.1).
     pub(crate) const CHANGES_ITSELF: u32 = 32;
-    /// Whether it ends was asked when it had no handle: its first one settles it before it is returned (spec §10.1).
-    pub(crate) const HANDLES_WATCHED: u32 = 64;
+    /// It is held, by a handle or through a reader, and its parents count it among their held readers (spec §10.2). Clear while
+    /// that is looked at: a handle that finds it so settles the node, which waits for the lock.
+    pub(crate) const HOLDS_ITS_PARENTS: u32 = 64;
 }

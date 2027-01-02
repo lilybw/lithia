@@ -55,7 +55,7 @@ fn mark_last_emission_out(lifetime: &Lifetime) -> bool {
 }
 
 /// Whether support keeps `node`, locked as `sched`, though nothing reaches it: it has yet to emit, or to end having done so.
-/// One its maker replaced isn't kept: neither support nor its maker holds it.
+/// One that lives by handles alone goes with the last of them.
 pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     let lifetime: &Lifetime = node.lifetime();
     let flags: u32 = flags_of(lifetime);
@@ -63,15 +63,13 @@ pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &Scheduli
     // Its maker holds it up, but a scoped parent that went has let go of it: it ends though it is at rest.
     let is_blocked: bool = flags & BY_CREATOR != 0 && count(&lifetime.blocking_parents) > 0;
     (is_at_work || is_blocked)
-        && (lifetime.is_supportable() || lifetime.is_held())
-        // A scoped one goes with its last handle.
-        && !lifetime.scoped.load(Ordering::SeqCst)
+        && !lifetime.lives_by_handles_alone()
         && !node.visible_state().is_ghost()
         && !node.is_constant()
 }
 
-/// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether that changed
-/// anything, so that its work is to look at its time.
+/// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether it is marked
+/// now and was not before, so that its work is to look at its time.
 pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bool) -> bool {
     let flags: &AtomicU32 = &node.lifetime().support_flags;
     let was_marked: bool = is_marked(node.lifetime());
@@ -81,7 +79,7 @@ pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bo
         sched.last_emission_due_by.take();
         flags.fetch_and(!ENDS_WITH_NEXT_EMISSION, Ordering::SeqCst);
     }
-    ends != was_marked
+    ends && !was_marked
 }
 
 /// How long a node that is to be culled may go on without an emission.

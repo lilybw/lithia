@@ -679,20 +679,22 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
         .scoped();
         lithia::flush().await;
         let state: StateReader = memo.node.state();
-        drop(memo);
         let child: DerivedHandle<bool> = if as_dependency {
             node!(|state| *state.get() == State::Ready).scoped()
         } else {
             node!(|id| *id.get() > 0 && *state.get() == State::Ready).scoped()
         };
+        drop(memo);
         id.set(2);
         lithia::flush().await;
-        assert_eq!(runs.load(Ordering::SeqCst), 2, "the child reaches it, as a dependency: {as_dependency}");
+        // A node that reads it is held; one that merely captured a reader of it holds nothing.
+        let expected: usize = if as_dependency { 2 } else { 1 };
+        assert_eq!(runs.load(Ordering::SeqCst), expected, "the child holds it, as a dependency: {as_dependency}");
         drop(child);
         lithia::testing::settled(&id).await;
         id.set(1);
         lithia::flush().await;
-        assert_eq!(runs.load(Ordering::SeqCst), 2, "nothing reaches it, as a dependency: {as_dependency}");
+        assert_eq!(runs.load(Ordering::SeqCst), expected, "nothing holds it, as a dependency: {as_dependency}");
         drop(state);
         lithia::testing::settled(&id).await;
         assert_eq!(lithia::testing::live_nodes().await, base);
@@ -725,7 +727,7 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
     }
 }
 
-/// A node nothing reaches has ended: a handle taken on it later holds its last value, no write runs it again, and what was
+/// A node nothing reaches has ended: a handle taken on it later holds its last value, no write reaches it or runs it again, and what was
 /// written meanwhile stays unseen (spec §10.1).
 #[lithia::test]
 async fn a_node_that_has_ended_stays_so_for_a_handle_taken_on_it_later() {
@@ -734,7 +736,8 @@ async fn a_node_that_has_ended_stays_so_for_a_handle_taken_on_it_later() {
         let price: SourceHandle<u32> = node!(2).scoped();
         let returned: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = Arc::default();
         let given: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = returned.clone();
-        let _keeper: DerivedHandle<()> = node!(|give, price| {
+        // It captures `price`, which holds nothing; reading it would.
+        let _keeper: DerivedHandle<()> = node!(|give| {
             if *give.get() {
                 *given.lock().unwrap() = Some(price.clone());
             }
@@ -754,7 +757,12 @@ async fn a_node_that_has_ended_stays_so_for_a_handle_taken_on_it_later() {
         let kept: Option<StateReader> = by_node.then(|| state.clone());
         give.set(true);
         lithia::flush().await;
-        assert!(returned.lock().unwrap().is_some());
+        let over: SourceHandle<u32> = returned.lock().unwrap().take().unwrap();
+        over.set(7);
+        over.load(async { 7 });
+        over.update(|old: &u32| old + 1);
+        over.modify(|value: &mut u32| *value += 1);
+        assert_eq!((over.try_set(7).is_err(), *over.get()), (true, 2), "a write to it does nothing");
         rates.set(9);
         lithia::flush().await;
         assert_eq!((*state.get(), runs.load(Ordering::SeqCst)), (State::Ready, 1), "by a handle on it: {by_node}");

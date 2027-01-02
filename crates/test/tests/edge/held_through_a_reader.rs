@@ -74,9 +74,12 @@ async fn let_go_of_a_clock(ticks: &Ticks, lives: LivesWhileHeld, attached: Attac
         LivesWhileHeld::Scoped => ticks.clock().scoped(),
         LivesWhileHeld::Replaced => {
             let (page, made): (SourceHandle<u32>, Arc<Mutex<Option<SourceHandle<u32>>>>) = (node!(1), Arc::default());
-            let (first, ticks): (Arc<Mutex<Option<SourceHandle<u32>>>>, Ticks) = (made.clone(), ticks.clone());
+            // Given away by the first run: the maker, which is held, keeps none.
+            let for_the_clock: Arc<Mutex<Option<Ticks>>> = Arc::new(Mutex::new(Some(ticks.clone())));
+            let first: Arc<Mutex<Option<SourceHandle<u32>>>> = made.clone();
             held.push(Box::new(node!(|page| {
-                if *page.get() == 1 {
+                let _: u32 = *page.get();
+                if let Some(ticks) = for_the_clock.lock().unwrap().take() {
                     *first.lock().unwrap() = Some(ticks.clock());
                 }
             })));

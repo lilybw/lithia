@@ -10,14 +10,16 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::engine::graph::lifetime::{Lifetime, OutputLifetime};
-use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
+use crate::engine::graph::load::DroppedLoads;
+use crate::engine::graph::node::{AnyNode, NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
-
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, SUPPORTED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, HOLDS_ITS_PARENTS, SUPPORTED};
+use crate::engine::sync::AtomicU64;
 
 /// Counts a new child's edge from `parent`, or from its output at `output`, read under the parent's scheduling lock as
 /// the child subscribes (spec §11.4 step 7).
@@ -37,6 +39,42 @@ fn counted_through(parent: &dyn AnyNode, output: Option<u32>) -> (i64, i64) {
     let supports: bool = own.is_some_and(|output: &OutputLifetime| output.supports.load(Ordering::SeqCst));
     let blocks: bool = own.is_some_and(|output: &OutputLifetime| output.blocks.load(Ordering::SeqCst));
     (i64::from(flags & SUPPORTED != 0) + i64::from(supports), i64::from(flags & BLOCKS != 0) + i64::from(blocks))
+}
+
+/// Counts `delta` on each of `parents`, and on the outputs it reads of them, for the edges of `node`, which a handle holds from
+/// now on or no more; appends those this gives the first held reader or takes the last from (spec §10.2).
+pub(crate) fn count_held_reader(node: &dyn AnyNode, parents: &[NodeRef], delta: i64, reached: &mut Vec<NodeRef>) {
+    for parent in parents {
+        let count_on = |held_readers: &AtomicU64| -> bool {
+            let before: u64 = held_readers.fetch_add(delta as u64, Ordering::SeqCst);
+            before == 0 || before.wrapping_add(delta as u64) == 0
+        };
+        let mut crossed: bool = false;
+        for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
+            crossed |= count_on(&parent.lifetime().held_readers);
+            if let Some(index) = parent.output_of(edge.sub_node) {
+                crossed |= count_on(&parent.outputs()[index as usize].lifetime().held_readers);
+            }
+        }
+        if crossed {
+            reached.push(parent.clone());
+        }
+    }
+}
+
+/// Takes the list of `node`'s parents, which count it among their held readers no more, and settles them.
+pub(in crate::engine::lifetime) fn take_parents(node: &dyn AnyNode) -> Option<Parents> {
+    let mut let_go_of: Vec<NodeRef> = Vec::new();
+    let parents: Option<Parents> = {
+        let _sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let parents: Parents = node.lock_parents()?.take()?;
+        if flags_of(node.lifetime()) & HOLDS_ITS_PARENTS != 0 {
+            count_held_reader(node, &parents, -1, &mut let_go_of);
+        }
+        Some(parents)
+    };
+    let_go_of.into_iter().for_each(settle_later);
+    parents
 }
 
 /// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
@@ -94,54 +132,55 @@ pub(crate) fn writes_no_more(node: &dyn AnyNode) {
     }
 }
 
-/// Marks what `handle` names scoped, for good: a node lives by its own handles from now on, and what depends on an
-/// output stops once no outside handle holds that output (spec §10.2).
+/// Marks what `handle` names scoped, for good: a node or an output lives by handles alone from now on, its own and those of
+/// what reads it, and what depends on it ends with it (spec §10.2).
 pub(crate) fn mark_scoped(handle: &NodeHandle) {
     match handle.output_index {
         None => mark_node_scoped(&handle.node),
         Some(index) => {
             handle.node.outputs()[index as usize].lifetime().scoped.store(true, Ordering::SeqCst);
-            // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
-            crate::engine::sync::fence(Ordering::SeqCst);
-            settle_output(&handle.node, index);
+            settle_later(handle.node.clone());
         }
     }
 }
 
-/// Brings in line what `host`'s output at `index` counts on its readers by its own, after an outside handle of it
-/// came, or its last one went, or it was scoped.
-pub(crate) fn settle_output(host: &NodeRef, index: u32) {
-    let _op: Operation = crate::engine::lifetime::op::enter();
-    let readers: Vec<NodeRef> = recount_output(host, &mut host.scheduling().lock(), index);
-    readers.into_iter().for_each(settle_later);
-}
-
-/// Recounts on its readers what `host`'s output at `index` counts by its own; under `host`'s scheduling lock, so that of
-/// two threads the later leaves it as the counts say. Gives the readers to settle.
-pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
-    let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
+/// Brings what `host`'s output at `index` counts on its readers by its own in line, under `host`'s scheduling lock, appending
+/// those it changed: held by a handle, it supports them once its host-node is disposed of; scoped and held by none, it is over
+/// for good, which blocks them and ends its loads (spec §10.2, §10.4).
+pub(crate) fn recount_output(
+    host: &NodeRef,
+    sched: &mut SchedulingState,
+    index: usize,
+    reached: &mut Vec<NodeRef>,
+    dropped: &mut DroppedLoads,
+) {
+    let output: &Arc<dyn AnyOutput> = &host.outputs()[index];
+    let lifetime: &OutputLifetime = output.lifetime();
     // A ghost supports and blocks nothing: its disposal took back what it counted.
     if output.visible_state().is_ghost() {
-        return Vec::new();
+        return;
     }
-    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
-    let supports: bool = held && host.visible_state().is_ghost();
-    let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
-    let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
-    let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
+    let has_a_handle: bool = lifetime.anchors.load(Ordering::SeqCst) > 0;
+    let is_held: bool = has_a_handle || lifetime.held_readers.load(Ordering::SeqCst) > 0;
+    let supports: bool = has_a_handle && host.visible_state().is_ghost();
+    let supported: bool = lifetime.supports.swap(supports, Ordering::SeqCst);
+    let blocked: bool = lifetime.blocks.load(Ordering::SeqCst);
+    let blocks: bool = blocked || (!is_held && lifetime.scoped.load(Ordering::SeqCst));
     if (supports, blocks) == (supported, blocked) {
-        return Vec::new();
+        return;
     }
-    let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));
-    for reader in &readers {
+    if blocks && !blocked {
+        lifetime.blocks.store(true, Ordering::SeqCst);
+        dropped.append(output.visible_state().drop_every_load());
+    }
+    for reader in sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index as u32)) {
         add(&reader.lifetime().support_edges, i64::from(supports) - i64::from(supported));
         add(&reader.lifetime().blocking_parents, i64::from(blocks) - i64::from(blocked));
+        reached.push(reader);
     }
-    readers
 }
 
-/// Marks `node` scoped: support and its run's generation let go of it, and only its own
-/// handles support it from now on (spec §10.2).
+/// Marks `node` scoped: support and its run's generation let go of it (spec §10.2).
 fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
@@ -175,7 +214,7 @@ pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
     counted
 }
 
-/// Releases a run's generation: each member settles the creation edge it lost, and whether support holds it now.
+/// Releases a run's generation: each member settles what holds it now, a maker that is gone having left it behind.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
@@ -185,8 +224,7 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
         if member.keyed().is_some() {
             crate::engine::lifetime::last_item::come_to_rest(&member);
         }
-        if creation_lost(member.lifetime()) | member.lifetime().is_supportable() {
-            settle_later(member);
-        }
+        creation_lost(member.lifetime());
+        settle_later(member);
     }
 }

@@ -71,8 +71,8 @@ pub trait Scopable {
 pub trait InPlaceMutable: Writable {
     /// Replaces the value with `f` of the current one, or returns `Err(DisposedError)`.
     fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), DisposedError>;
-    /// Panics as a write to a ghost does.
-    fn __lithia_ghost_write(&self) -> !;
+    /// Panics as a write to a ghost does, if the node is one.
+    fn __lithia_ghost_write(&self);
 }
 
 impl<H: PlainHostHandle> sealed::Sealed for PlainNode<H> {}
@@ -158,7 +158,7 @@ impl<K: NodeValue> InPlaceMutable for PlainNode<SourceHandle<K>> {
     }
 
     #[track_caller]
-    fn __lithia_ghost_write(&self) -> ! {
+    fn __lithia_ghost_write(&self) {
         self.place.ghost_write_panic()
     }
 }
@@ -170,7 +170,7 @@ impl<K: NodeValue> InPlaceMutable for SourceHandle<K> {
     }
 
     #[track_caller]
-    fn __lithia_ghost_write(&self) -> ! {
+    fn __lithia_ghost_write(&self) {
         self.node.inner.__lithia_ghost_write()
     }
 }

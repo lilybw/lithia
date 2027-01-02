@@ -20,6 +20,8 @@ use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::lifetime::constant::changes_no_more;
 use crate::engine::lifetime::last_item;
+use crate::engine::lifetime::support::counts::settle_now;
+use crate::engine::lifetime::support::edges::count_held_reader;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
 use crate::testing::progress;
@@ -171,7 +173,13 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
         guard.body_run_state().lost_parents.get_or_insert_default();
     }
     last_item::take_along(&mut guard, &disposed);
+    // Its handle holds it, and through it its parents.
+    let mut held: Vec<NodeRef> = Vec::new();
+    if let Some(list) = node.lock_parents() {
+        count_held_reader(node.as_node(), list.as_deref().unwrap_or_default(), 1, &mut held);
+    }
     drop(guard);
+    settle_now(held);
     progress::bump();
 }
 

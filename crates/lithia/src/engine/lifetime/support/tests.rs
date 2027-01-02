@@ -16,11 +16,9 @@ use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{
     Settled, add_anchors, count, end, flags_of, has_ended, is_live, settle_one,
 };
-use crate::engine::lifetime::support::edges::{
-    count_creation_edge, count_parent_edge, creation_lost, settle_output, writes_no_more,
-};
+use crate::engine::lifetime::support::edges::{count_creation_edge, count_parent_edge, creation_lost, writes_no_more};
 use crate::engine::lifetime::support::flags::{
-    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, SUPPORTED,
+    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, HOLDS_ITS_PARENTS, LAST_EMISSION_OUT, SUPPORTED,
 };
 use crate::expand::options::DefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
@@ -222,31 +220,36 @@ fn a_ghosts_living_output_supports_its_readers_while_it_is_held_itself() {
     assert_eq!((edges(&of_output), edges(&of_host)), (1, 1), "the host-node supports both");
     // Held or not, the output counts nothing of its own while its host-node lives.
     own.anchors.store(1, Ordering::SeqCst);
-    settle_output(&h, 0);
+    settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), edges(&of_host)), (1, 1));
 
     become_ghost(&h);
-    settle_output(&h, 0);
-    assert_eq!((edges(&of_output), edges(&of_host)), (2, 1), "it does once its host-node is a ghost");
     settle_one(&h, &mut Vec::new());
-    assert_eq!(edges(&of_output), 1, "and alone once that has let go of it");
+    assert_eq!(edges(&of_output), 1, "it does, alone, once its host-node is a ghost");
     let later: SourceHandle<u32> = reader_of_part(&h, Some(0));
     assert_eq!(edges(&later), 1, "a reader made later counts the same");
 
     // Its last handle goes, and one comes again.
     own.anchors.store(0, Ordering::SeqCst);
-    settle_output(&h, 0);
+    settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (0, 0));
     own.anchors.store(1, Ordering::SeqCst);
-    settle_output(&h, 0);
+    settle_one(&h, &mut Vec::new());
     assert_eq!(edges(&of_output), 1);
-    // Scoped, it blocks its readers once nothing holds it, whatever else does.
+    // Scoped, it is over once nothing holds it, a handle or a held reader, and blocks its readers for good.
     own.scoped.store(true, Ordering::SeqCst);
-    settle_output(&h, 0);
+    settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (1, 0));
     own.anchors.store(0, Ordering::SeqCst);
-    settle_output(&h, 0);
+    own.held_readers.store(1, Ordering::SeqCst);
+    settle_one(&h, &mut Vec::new());
+    assert_eq!((edges(&of_output), blocked(&of_output)), (0, 0));
+    own.held_readers.store(0, Ordering::SeqCst);
+    settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (0, 1));
+    own.anchors.store(1, Ordering::SeqCst);
+    settle_one(&h, &mut Vec::new());
+    assert_eq!((edges(&of_output), blocked(&of_output)), (1, 1));
 }
 
 #[test]
@@ -274,17 +277,15 @@ fn a_node_ends_once_nothing_holds_it_and_an_anchor_brings_none_back() {
     let before: Counts = Counts::of(n.as_node());
     let _op: Operation = crate::engine::lifetime::op::enter();
     // The flags, the edges, and the flags it is left with: one that is to end with its next emission goes on once held.
-    for (flags, edges, settled) in [
-        (SUPPORTED, 1, SUPPORTED),
-        (SUPPORTED, 0, HANDLES_WATCHED),
-        (0, 1, 0),
-        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 1, SUPPORTED),
-    ] {
+    for (flags, edges, settled) in
+        [(SUPPORTED, 1, SUPPORTED), (SUPPORTED, 0, 0), (0, 1, 0), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 1, SUPPORTED)]
+    {
         counted(n.as_node(), 0, edges, 0, false, flags);
         settle_one(&n, &mut Vec::new());
         assert_eq!(flags_of(n.lifetime()), settled, "flags {flags}, {edges} edges");
     }
-    for (flags, held) in [(SUPPORTED, SUPPORTED), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, SUPPORTED), (0, 0)] {
+    let held: u32 = SUPPORTED | HOLDS_ITS_PARENTS;
+    for (flags, held) in [(SUPPORTED, held), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, held), (0, 0)] {
         counted(n.as_node(), 0, 0, 0, false, flags);
         add_anchors(n.lifetime(), 2, || n.clone());
         assert_eq!(flags_of(n.lifetime()), held, "flags {flags}");

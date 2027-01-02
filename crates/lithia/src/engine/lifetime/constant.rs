@@ -6,8 +6,8 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
-use crate::engine::graph::parts::{Edge, InputEdges};
+use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef};
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
@@ -118,8 +118,7 @@ fn may_be_refreshed(node: &dyn AnyNode) -> bool {
 
 /// Has a constant's parents forget it, which supports it no more.
 fn let_go_of_parents(node: &NodeRef) {
-    let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
-    let Some(list) = parents else {
+    let Some(list) = support::edges::take_parents(node.as_node()) else {
         return;
     };
     for parent in &list {

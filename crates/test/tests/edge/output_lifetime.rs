@@ -297,7 +297,7 @@ async fn a_scoped_output_stays_over_for_a_handle_taken_on_it_later() {
     let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
     let (runs, counts): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
-    let _reader: DerivedHandle<()> = node!(|x| {
+    node!(|x| {
         let _ = x.get();
         counts.fetch_add(1, Ordering::SeqCst);
     });
@@ -314,22 +314,26 @@ async fn a_scoped_output_stays_over_for_a_handle_taken_on_it_later() {
     let taken: SourceHandle<u32> = slot.lock().unwrap().take().expect("handed out by the body");
     taken.set(3);
     lithia::flush().await;
-    assert_eq!(count(&runs), 1);
+    assert_eq!((count(&runs), *taken.get()), (1, 0), "a write to it does nothing");
+    assert!(taken.try_set(4).is_err());
 }
 
-/// A handle that outlives the `move` block it was moved into holds its scoped output from the block's end on.
+/// A scoped output is held through what reads it while its own handle is in a `move` block, and by that handle from the
+/// block's end on.
 #[lithia::test]
 async fn a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output() {
     let base: usize = lithia::testing::live_nodes().await;
     let host = node!((x: u32, y: u32) {});
     let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
+    let held_reader: DerivedHandle<u32> = node!(|x| *x.get());
     let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
     let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(x);
     });
     let back: SourceHandle<u32> = rx.await.unwrap();
     lithia::testing::settled(&block).await;
+    drop(held_reader);
     let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
     let _ = node!(|back| sees.store(*back.get(), Ordering::SeqCst));
     lithia::flush().await;

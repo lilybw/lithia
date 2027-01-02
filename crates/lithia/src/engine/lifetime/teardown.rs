@@ -7,7 +7,7 @@ use tokio::runtime::Handle;
 
 use crate::api::options::Equals;
 use crate::engine::graph::node::{AnyNode, Node, NodeRef, Parents};
-use crate::engine::graph::parts::{BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
+use crate::engine::graph::parts::{BodyPart, ChromaPart, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::SchedulingState;
 use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedList};
@@ -28,7 +28,7 @@ pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
     if node.lifetime().counted.swap(false, std::sync::atomic::Ordering::SeqCst) {
         node.identity().scope.node_freed();
     }
-    let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
+    let parents: Option<Parents> = support::edges::take_parents(node);
     if let Some(list) = parents.as_ref() {
         for parent in list {
             parent.scheduling().unsubscribe(node.identity().id);

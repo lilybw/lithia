@@ -8,13 +8,16 @@ use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::engine::graph::lifetime::Lifetime;
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::ending;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::edges::{counted_children, creation_lost, writes_no_more};
+use crate::engine::lifetime::support::edges::{
+    count_held_reader, counted_children, creation_lost, recount_output, writes_no_more,
+};
 use crate::engine::lifetime::support::flags::{
-    BLOCKS, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, SUPPORTED,
+    BLOCKS, ENDS_WITH_NEXT_EMISSION, HOLDS_ITS_PARENTS, LAST_EMISSION_OUT, SUPPORTED,
 };
 use crate::engine::sync::{AtomicU64, seq_cst_handshake};
 
@@ -40,12 +43,11 @@ pub(super) fn is_live(node: &dyn AnyNode) -> bool {
     if node.visible_state().is_ghost() {
         return lifetime.supporting_writers() > 0;
     }
-    lifetime.anchors.load(Ordering::SeqCst) > 0 || (!blocks_once_over(lifetime) && count(&lifetime.support_edges) > 0)
-}
-
-/// Whether the node keeps its children from running once it ends: it is scoped, or was kept from running (spec §10.2).
-fn blocks_once_over(lifetime: &Lifetime) -> bool {
-    lifetime.scoped.load(Ordering::SeqCst) || count(&lifetime.blocking_parents) > 0
+    if lifetime.lives_by_handles_alone() {
+        return lifetime.is_held_by_handles();
+    }
+    lifetime.anchors.load(Ordering::SeqCst) > 0
+        || (count(&lifetime.blocking_parents) <= 0 && count(&lifetime.support_edges) > 0)
 }
 
 /// Whether the node has ended, for good: nothing holds it up, and it runs no more (spec §10.1).
@@ -54,38 +56,26 @@ pub(crate) fn has_ended(lifetime: &Lifetime) -> bool {
     flags_of(lifetime) & SUPPORTED == 0
 }
 
-/// Counts `count` more anchors in `lifetime`, `node`'s, and then looks at it: one that was to end with its next emission
-/// goes on, unless that is out, and one that has ended stays so (spec §10.1).
+/// Counts `count` more anchors in `lifetime`, `node`'s, and then looks at it, before the handle is there to rely on: one that
+/// was to end with its next emission goes on, unless that is out, and one that has ended stays so (spec §10.1).
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    let before: usize = lifetime.anchors.fetch_add(count, Ordering::SeqCst);
+    lifetime.anchors.fetch_add(count, Ordering::SeqCst);
     seq_cst_handshake();
-    let looked_for: u32 = if before == 0 { ENDS_WITH_NEXT_EMISSION | HANDLES_WATCHED } else { ENDS_WITH_NEXT_EMISSION };
-    if flags_of(lifetime) & looked_for != 0 {
+    if flags_of(lifetime) & (HOLDS_ITS_PARENTS | ENDS_WITH_NEXT_EMISSION) != HOLDS_ITS_PARENTS {
         let _op: Operation = op::enter();
-        let mut reached: Vec<NodeRef> = Vec::new();
-        settle_one(&node(), &mut reached);
-        reached.into_iter().for_each(settle_later);
-    }
-}
-
-/// Takes back an anchor in `lifetime`, `node`'s; the last may let go of the node (spec §10.1).
-pub(crate) fn drop_anchor(lifetime: &Lifetime, node: impl FnOnce() -> NodeRef) {
-    let before: usize = lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
-    debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-    if before > 1 {
-        return;
-    }
-    let node: NodeRef = node();
-    if !is_live(node.as_node()) {
-        settle_later(node);
+        settle_now(vec![node()]);
     }
 }
 
 /// Settles `node` in this thread's operation, or here while the thread shuts down.
 pub(crate) fn settle_later(node: NodeRef) {
-    let mut stack: Vec<NodeRef> = op::settle_later(node).into_iter().collect();
-    while let Some(node) = stack.pop() {
-        settle_one(&node, &mut stack);
+    settle_now(op::settle_later(node).into_iter().collect());
+}
+
+/// Settles `nodes`, and what that reaches, in the call.
+pub(crate) fn settle_now(mut nodes: Vec<NodeRef>) {
+    while let Some(node) = nodes.pop() {
+        settle_one(&node, &mut nodes);
     }
 }
 
@@ -95,46 +85,56 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let lifetime: &Lifetime = node.lifetime();
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     let mut told_of_the_mark: Vec<Waker> = Vec::new();
+    let mut dropped: DroppedLoads = DroppedLoads::default();
     let mut settled: Settled = Settled::GoesOn;
     {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        // Cleared before the counts are read: a handle that comes later waits for the lock, and one before is counted.
+        let held_its_parents: bool =
+            lifetime.support_flags.fetch_and(!HOLDS_ITS_PARENTS, Ordering::SeqCst) & HOLDS_ITS_PARENTS != 0;
+        let live: bool = is_live(node.as_node());
+        (0..node.outputs().len())
+            .for_each(|index: usize| recount_output(node, &mut sched, index, reached, &mut dropped));
         if node.visible_state().is_ghost() {
-            support_as_a_ghost(node.as_node(), &mut sched, reached);
-        } else if has_ended(lifetime) {
-            return;
-        } else {
-            lifetime.support_flags.fetch_and(!HANDLES_WATCHED, Ordering::SeqCst);
-            loop {
-                let live: bool = is_live(node.as_node());
-                let ends_later: bool = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
-                if live || ends_later {
-                    settled = if ends_later { Settled::EndsLater } else { Settled::GoesOn };
-                    // Whoever changed a count after it was read, and met the mark as it was, relies on it: read again.
-                    if !ending::set_mark(node.as_node(), &mut sched, ends_later) {
-                        break;
-                    }
-                    if ends_later {
-                        told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);
-                    }
-                    continue;
-                }
-                // A handle that comes once this is set waits for the lock, and finds the node over; one before is read now.
-                if lifetime.support_flags.fetch_or(HANDLES_WATCHED, Ordering::SeqCst) & HANDLES_WATCHED == 0 {
-                    continue;
-                }
+            support_as_a_ghost(node.as_node(), &mut sched, live, reached);
+        } else if !has_ended(lifetime) {
+            let ends_later: bool = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
+            if ending::set_mark(node.as_node(), &mut sched, ends_later) {
+                told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);
+            }
+            if ends_later {
+                settled = Settled::EndsLater;
+            } else if !live {
                 settled = end(node.as_node(), &mut sched, reached);
-                break;
             }
         }
+        match_held_parents(node.as_node(), held_its_parents, reached);
         match_self_reference(node, &mut change);
     }
     change.finish(node.as_node());
     told_of_the_mark.into_iter().for_each(Waker::wake);
+    dropped.wake();
     match settled {
         Settled::GoesOn => {}
         Settled::EndsLater => ending::settle_at_rest(node),
         Settled::EndedAtRest => writes_no_more(node.as_node()),
         Settled::Ended => ending::stop(node),
+    }
+}
+
+/// Has `node`'s parents count it among their held readers while it is held itself, which they did if `counted`; under its
+/// scheduling lock, as whoever takes the list of its parents is.
+fn match_held_parents(node: &dyn AnyNode, counted: bool, reached: &mut Vec<NodeRef>) {
+    let lifetime: &Lifetime = node.lifetime();
+    let holds: bool = !node.visible_state().is_ghost() && !has_ended(lifetime) && lifetime.is_held_by_handles();
+    if holds {
+        lifetime.support_flags.fetch_or(HOLDS_ITS_PARENTS, Ordering::SeqCst);
+    }
+    if holds != counted
+        && let Some(parents) = node.lock_parents()
+    {
+        let parents: &[NodeRef] = parents.as_deref().unwrap_or_default();
+        count_held_reader(node, parents, if holds { 1 } else { -1 }, reached);
     }
 }
 
@@ -151,20 +151,20 @@ pub(in crate::engine::lifetime) enum Settled {
 }
 
 /// Ends `node`, locked as `sched`, for good: it supports nothing from here on, and keeps what depends on it from running if
-/// it is scoped or was kept from running itself (spec §10.2).
+/// it is scoped or was kept from running itself (spec §10.2). One that lives by handles alone stops at once.
 pub(in crate::engine::lifetime) fn end(
     node: &dyn AnyNode,
     sched: &mut SchedulingLockGuard<'_>,
     reached: &mut Vec<NodeRef>,
 ) -> Settled {
     let lifetime: &Lifetime = node.lifetime();
-    let blocks: bool = blocks_once_over(lifetime);
+    let blocks: bool = lifetime.scoped.load(Ordering::SeqCst) || count(&lifetime.blocking_parents) > 0;
     let flags: u32 = lifetime.support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
     if blocks {
         lifetime.support_flags.fetch_or(BLOCKS, Ordering::SeqCst);
     }
-    count_change(node, sched, SUPPORTED, reached);
-    if !blocks && flags & LAST_EMISSION_OUT == 0 {
+    count_change(node, sched, flags, reached);
+    if !blocks && !lifetime.lives_by_handles_alone() && flags & LAST_EMISSION_OUT == 0 {
         return Settled::EndedAtRest;
     }
     lifetime.constant.store(true, Ordering::SeqCst);
@@ -209,10 +209,10 @@ fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
 }
 
 /// Brings `node`, a ghost locked as `sched`, in line with its counts: what reads its outputs is supported while a node that
-/// may write one of them is, and it blocks nothing.
-fn support_as_a_ghost(node: &dyn AnyNode, sched: &mut SchedulingLockGuard<'_>, reached: &mut Vec<NodeRef>) {
+/// may write one of them is, `live`, and it blocks nothing.
+fn support_as_a_ghost(node: &dyn AnyNode, sched: &mut SchedulingLockGuard<'_>, live: bool, reached: &mut Vec<NodeRef>) {
     let before: u32 = node.lifetime().support_flags.fetch_and(!(SUPPORTED | BLOCKS), Ordering::SeqCst);
-    if is_live(node) {
+    if live {
         node.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
     }
     count_change(node, sched, before, reached);
