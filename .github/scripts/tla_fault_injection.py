@@ -73,9 +73,7 @@ class DisabledPart:
 
 
 # Empty unless a spec is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = [
-    DisabledPart(part="Lifetimes.tla", reason="what keeps a replaced node is being changed"),
-]
+DISABLED: list[DisabledPart] = []
 
 
 def lines(*parts: str) -> str:
@@ -689,7 +687,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L4", "A keyed node a maker's run releases gives back the maker's edge", "Lifetimes.tla",
         lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
-              r"       /\ TakeBack(t, rel, {}, {})"),
+              r"       /\ TakeBack(t, rel, {}, SettleLeft({m \in rel : cnt[m] > 1}))"),
         lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
               r"       /\ UNCHANGED <<cnt, xing>>"),
         "MCKeyed", "CountsMatch",
@@ -743,25 +741,23 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLastPriceRates", "GoneInTheEnd",
     ),
     SpecFaultInjectionTest(
-        "L52", "A scoped node's run stops as its last handle goes", "Lifetimes.tla",
-        r"AskedToGo == scoped \cap Body", r"AskedToGo == {}",
-        "MCLastScoped", "LastChangeSeen",
+        "L52", "The run of a node that lives by handles stops as the last goes", "Lifetimes.tla",
+        r"/\ atwork' = atwork \ (Cancelled \cap {n})", r"/\ atwork' = atwork",
+        "MCClockReplaced", "CancelledRunStops",
     ),
     SpecFaultInjectionTest(
         "L53", "Support lets go of a replaced node", "Lifetimes.tla",
-        r"heldBy[n] = None /\ n \notin replaced", r"heldBy[n] = None",
-        "MCLastKeyedMade", "ReplacedIsLetGo",
+        r"(Supportable(n) \/ LeftBehind(n)) /\ n \notin LivesByHandles", r"(Supportable(n) \/ LeftBehind(n)) /\ n \notin scoped",
+        "MCClockReplaced", "ReplacedIsLetGo",
     ),
     SpecFaultInjectionTest(
-        "L54", "A replaced node that nothing holds starts no run", "Lifetimes.tla",
-        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
-        r"DeclinesRun(n) == n \in ghost \cup Cancelled",
+        "L54", "A node that lives by handles and has none starts no run", "Lifetimes.tla",
+        r"/\ IF n \in ghost \cup Cancelled", r"/\ IF n \in ghost",
         "MCLastRunMaker", "CancelledStartsNoRun",
     ),
     SpecFaultInjectionTest(
-        "L55", "A replaced node that a reader holds starts its run", "Lifetimes.tla",
-        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
-        r"DeclinesRun(n) == n \in ghost \cup Cancelled \cup replaced",
+        "L55", "A replaced node that a held reader holds starts its run", "Lifetimes.tla",
+        r"/\ IF n \in ghost \cup Cancelled", r"/\ IF n \in ghost \cup Cancelled \cup replaced",
         "MCLastRunReplaced", "DeclineOnlyWhereAsked",
     ),
     SpecFaultInjectionTest(
@@ -786,10 +782,9 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLastKeyedMade", "KeyFindsNoneThatIsOver",
     ),
     SpecFaultInjectionTest(
-        "L66", "A replaced node at work counts an edge into itself until its work ends", "Lifetimes.tla",
-        r"SupportsItself(n) == n \in atwork \cap replaced",
-        r"SupportsItself(n) == FALSE /\ n \in atwork \cap replaced",
-        "MCWrittenAsReplaced", "HeldIsSupported",
+        "L66", "A node that lives by handles lives by those of its readers too", "Lifetimes.tla",
+        r"IF n \in LivesByHandles THEN Held(anchors, n) \/", r"IF n \in LivesByHandles THEN anchors[n] # 0 \/",
+        "MCWrittenAsReplaced", "EndsUnreached",
     ),
     SpecFaultInjectionTest(
         "L67", "A node disposed of at work supports what its body writes until that is dropped", "Lifetimes.tla",
@@ -800,6 +795,22 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "L68", "A handle stops at no node that shows itself let go of", "Lifetimes.tla",
         r"InLine(n) == n \in supd \ oneMore", r"InLine(n) == n \notin oneMore",
         "MCTakenAsItEnds", "HeldIsSupported",
+    ),
+    SpecFaultInjectionTest(
+        "L69", "A reader without a handle keeps no node that lives by handles", "Lifetimes.tla",
+        r"THEN Held(anchors, n) \/ Undelivered(n)",
+        r"THEN (\E c \in live : n \in PP(c)) \/ anchors[n] # 0 \/ Undelivered(n)",
+        "MCClockReplaced", "SupportExact",
+    ),
+    SpecFaultInjectionTest(
+        "L70", "A reader's last handle settles what it alone held", "Lifetimes.tla",
+        r"THEN Dec(t, n, HeldThrough(n) \cup IF", r"THEN Dec(t, n, IF",
+        "MCClockReplaced", "SupportExact",
+    ),
+    SpecFaultInjectionTest(
+        "L71", "A held reader that ends settles what it alone held", "Lifetimes.tla",
+        r"SettleLeft(gen[n]) \cup HeldThrough(n) \cup xa)", r"SettleLeft(gen[n]) \cup xa)",
+        "MCClockReplaced", "SupportExact",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(

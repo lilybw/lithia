@@ -761,7 +761,7 @@ RefsHeld == /\ \A n \in live \ ghost : Parents[n] \cup gen[n] \subseteq live
             /\ \A w \in (live \ ghost) \cup bodies : Captures(w) \subseteq live
 
 \* Nodes that hold each other stay after the last handle, and hold what is below them: until one of them is disposed of,
-\* their source is scoped, or the node whose body made them runs again and nothing made outside it reads them.
+\* their source is scoped, or the node whose body made them runs again and no held node made outside it reads them.
 \* HeldByACycle: the supported nodes on such a cycle or below one, which the properties that let go of what no handle
 \* reaches leave out, but for those that a scoped node blocks.
 RECURSIVE ReachIn(_, _)
@@ -850,8 +850,8 @@ WorkIsNotCutShort == [][Disposal \/ atwork \cap ghost' \subseteq over \cup Lives
 \* is disposed of.
 EndsUnreached ==
     [][((over' \ over) \cup (IF Disposal THEN {} ELSE ghost' \ (ghost \cup over))) \cap FedFromOutside = {}]_vars
-\* What lives by handles and has none is not at work.
-CancelledRunStops == Quiescent => \A n \in (atwork \cap LivesByHandles) \ ghost : Want(n)
+\* What lives by handles and has none is not at work, once it is settled.
+CancelledRunStops == (\A t \in Thread : xing[t] = {}) => Cancelled \cap atwork = {}
 \* Disposing of a node reruns nothing.
 DisposalRerunsNobody == [][ghost' # ghost => atwork' \subseteq atwork]_vars
 \* What a creator that is gone lets go of is replaced exactly if it held it over for the run it was in, and that run had
@@ -864,8 +864,8 @@ KeyFindsNoneThatIsOver == [][\A c \in Node : \A n \in hover[c] \ hover'[c] : hel
 \* A node its creator replaced is not held by support, whatever else it reads.
 ReplacedIsLetGo == Quiescent => \A n \in (replaced \cap live) \ ghost : n \notin support
 \* Whatever bodies do, a node that no handle reaches is let go of in the end, if it is on no cycle and below none: once
-\* nothing is left but bodies' runs, support holds nothing else, but for what the run of a replaced node or of one that
-\* is over supports. Progress says a node that is to end with its next emission ends.
+\* nothing is left but bodies' runs, support holds nothing else, but for what the run of a node that has ended
+\* supports. Progress says a node that is to end with its next emission ends.
 OnlyHeldOrOnACycle == supd \subseteq SupportedBy(InHand \cup SupportedByARun, {}) \cup HeldByACycle
 GoneInTheEnd == Quiescent /\ oneMore = {} => OnlyHeldOrOnACycle
 
