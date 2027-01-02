@@ -349,12 +349,16 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     })
 }
 
-/// Whether a `batches: WHOLE` node still waits for a propagation window that has reached it to become ready.
+/// Whether a `batches: WHOLE` node with no run in flight still waits for a propagation window that has reached it.
 #[inline(always)]
 pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
+    let either_end_waits: fn((&OpenEntry, &OpenEntry)) -> bool = |(oldest, newest): (&OpenEntry, &OpenEntry)| {
+        !oldest.owed_releases.is_empty() || !newest.owed_releases.is_empty()
+    };
+    // From both ends: what still waits is near one of them, the oldest under a slow parent, the newest as parents catch up.
     node.identity().shape.whole_batches()
         && sched.run_state().is_some_and(|runs: &RunSchedule| {
-            runs.entries.values().any(|entry: &OpenEntry| !entry.owed_releases.is_empty())
+            runs.run_in_flight.is_none() && runs.entries.values().zip(runs.entries.values().rev()).any(either_end_waits)
         })
 }
 

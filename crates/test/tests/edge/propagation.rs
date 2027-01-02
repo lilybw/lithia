@@ -5,11 +5,12 @@
 
 #![allow(clippy::type_complexity)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use lithia::{Accessor, DerivedHandle, SourceHandle, node};
+use tokio::sync::Notify;
 use tracing::Level;
 
 #[lithia::test]
@@ -575,6 +576,48 @@ async fn a_run_counts_in_the_scope_of_the_write_it_serves() {
     .await
     .unwrap();
     assert_eq!(seen.load(Ordering::SeqCst), 1, "the task's flush waited for the run its write caused");
+}
+
+/// A rerun that takes over a newer write's window and serves an older one is in the older write's scope (spec §11.3).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_run_serving_two_writes_is_in_the_scope_of_the_older_one() {
+    let (p, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(0));
+    let (open, gate): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let gate: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(gate));
+    let entered: Arc<Notify> = Arc::new(Notify::new());
+    let at_the_gate: Arc<Notify> = entered.clone();
+    // It blocks, so the older write's window stays open while the newer write starts a run below it.
+    let slow: DerivedHandle<u32> = node!(|p| {
+        let value: u32 = *p.get();
+        if value > 0 {
+            at_the_gate.notify_one();
+            gate.lock().unwrap().recv().unwrap();
+        }
+        value
+    });
+    let reran: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let has_rerun: Arc<AtomicBool> = reran.clone();
+    let _joined: DerivedHandle<()> = node!(async |slow, x| {
+        let (ready, newer): (u32, u32) = (*slow.get(), *x.get());
+        if newer > 0 {
+            let _made: SourceHandle<u32> = node!(7);
+            has_rerun.store(ready > 0, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+    });
+    lithia::flush().await;
+    let writer: SourceHandle<u32> = p.clone();
+    let older = lithia::spawn(async move {
+        writer.set(1);
+        lithia::flush().await;
+        lithia_test::until(|| reran.load(Ordering::SeqCst)).await;
+        lithia::testing::live_nodes().await
+    });
+    entered.notified().await;
+    x.set(1);
+    lithia::flush().await;
+    open.send(()).unwrap();
+    assert_eq!(older.await.unwrap(), 1, "the rerun's node is not in the older write's scope");
 }
 
 #[lithia::test]

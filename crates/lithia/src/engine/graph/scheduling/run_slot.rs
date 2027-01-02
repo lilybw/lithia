@@ -160,12 +160,10 @@ fn unreleased_mut(list: &mut ServedList, window: PropagationWindowId) -> Option<
 impl RunSchedule {
     /// The unreleased record a run, the handover to the next run or the first polls still due hold for `window`.
     pub(crate) fn owed_mut(&mut self, window: PropagationWindowId) -> Option<&mut ServedPropagationWindow> {
-        if let Some(slot) = self.run_in_flight.as_mut()
-            && let Some(served) = unreleased_mut(&mut slot.served, window)
-        {
-            return Some(served);
-        }
-        unreleased_mut(&mut self.handover, window)
+        self.run_in_flight
+            .as_mut()
+            .and_then(|slot: &mut RunSlot| unreleased_mut(&mut slot.served, window))
+            .or_else(|| unreleased_mut(&mut self.handover, window))
             .or_else(|| unreleased_mut(&mut self.first_polls_due.as_mut()?.served, window))
     }
 
@@ -186,24 +184,20 @@ impl RunSchedule {
     /// The records `window`, whose change a run took in, waits among for what that run gives: that run's or its
     /// successor's until it has released, or else those of the first polls due; none once nothing is owed (spec §7.2).
     pub(crate) fn owing_a_release(&mut self, window: PropagationWindowId) -> Option<&mut ServedList> {
-        let of_a_run: Option<&mut ServedList> = match self.run_in_flight.as_mut() {
+        let mut of_a_run: Option<&mut ServedList> = match self.run_in_flight.as_mut() {
             Some(slot) => slot.owes_a_release().then_some(&mut slot.served),
             None => Some(&mut self.handover).filter(|handover: &&mut ServedList| {
                 handover.iter().any(|served: &ServedPropagationWindow| !served.released)
             }),
         };
-        let holds_the_window = |list: &ServedList| {
-            list.iter().any(|served: &ServedPropagationWindow| served.window.id == window && !served.released)
-        };
         // A run that has yet to release may have handed its loads over already, whose polls end after it has.
-        let of_the_first_polls: Option<&mut ServedList> = self
-            .first_polls_due
+        self.first_polls_due
             .as_deref_mut()
             .filter(|due: &&mut FirstPollsDue| due.count > 0)
-            .map(|due: &mut FirstPollsDue| &mut due.served);
-        if of_the_first_polls.is_none() || of_a_run.as_deref().is_some_and(holds_the_window) {
-            return of_a_run;
-        }
-        of_the_first_polls
+            .map(|due: &mut FirstPollsDue| &mut due.served)
+            .filter(|_: &&mut ServedList| {
+                !of_a_run.as_deref_mut().is_some_and(|list: &mut ServedList| unreleased_mut(list, window).is_some())
+            })
+            .or(of_a_run)
     }
 }
