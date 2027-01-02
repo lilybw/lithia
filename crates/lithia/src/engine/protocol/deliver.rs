@@ -29,6 +29,13 @@ use crate::engine::run::control::RunControl;
 /// Propagation windows a run serves, each with the writer set its entry carried.
 pub(crate) type ServedPropagationWindows = Vec<(Arc<PropagationWindow>, WriterSet)>;
 
+/// The window and writer set of each of `served`, as a delivery takes them.
+pub(super) fn copy_served_windows<'served>(
+    served: impl IntoIterator<Item = &'served ServedPropagationWindow>,
+) -> ServedPropagationWindows {
+    served.into_iter().map(|record: &ServedPropagationWindow| (record.window.clone(), record.writers.clone())).collect()
+}
+
 /// A node's own item delivered in a later poll: its children run in the child window.
 pub(crate) struct OwnItem<'a> {
     pub(crate) node: &'a NodeRef,
@@ -420,9 +427,8 @@ pub(crate) fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedPropaga
     let node: NodeRef = run.node.upgrade()?;
     let served: Option<ServedPropagationWindows> = {
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id()).map(|slot: &RunSlot| {
-            slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect()
-        })
+        let slot: Option<&RunSlot> = guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id());
+        slot.map(|slot: &RunSlot| copy_served_windows(&slot.served))
     };
     served.map(|served: ServedPropagationWindows| (node, served))
 }

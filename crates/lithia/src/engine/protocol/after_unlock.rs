@@ -18,7 +18,7 @@ use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{ending, last_item};
 use crate::engine::protocol::propagate::{
-    Carry, ChildWindowRerun, CutRerun, release_children, rerun_cut, start_child_window_rerun,
+    Carry, ChildWindowRerun, CutRerun, brought_since, release_children, rerun_cut, start_child_window_rerun,
 };
 use crate::engine::run::control::RunControl;
 use crate::testing::progress;
@@ -68,28 +68,41 @@ impl Release {
     }
 }
 
-/// Folds an unreleased record into its propagation window's open entry, whose close releases it, or else releases it
-/// now, bringing the changes after `since`; true if released, for `address_releases` to count.
-#[inline(always)]
-pub(super) fn release_or_fold(
-    entries: &mut OpenEntriesByPropagationWindow,
-    from: &NodeRef,
-    record: &ServedPropagationWindow,
-    since: Stamp,
+/// Releases each of `served` not released yet, handing on `stamp` and the changes after `before`, or folds it into an
+/// open entry of `folds` for its window; closes their tokens and returns how many releases `address_releases` takes.
+pub(super) fn release_served(
+    node: &NodeRef,
+    served: &mut [ServedPropagationWindow],
+    (stamp, before): (Stamp, Stamp),
+    mut folds: Option<&mut OpenEntriesByPropagationWindow>,
     work: &mut AfterUnlock,
-) -> bool {
-    match entries.get_mut(&record.window.id) {
-        Some(entry) => {
-            entry.carry = entry.carry.max(record.carry);
-            entry.writers.union(&record.writers);
-            entry.children_counted |= record.children_counted;
-            false
+) -> usize {
+    let mut released: usize = 0;
+    for record in served {
+        if !record.released {
+            record.released = true;
+            let since: Stamp = brought_since(record.carry, before);
+            record.carry = record.carry.max(stamp);
+            match folds
+                .as_mut()
+                .and_then(|entries: &mut &mut OpenEntriesByPropagationWindow| entries.get_mut(&record.window.id))
+            {
+                Some(entry) => {
+                    entry.carry = entry.carry.max(record.carry);
+                    entry.writers.union(&record.writers);
+                    entry.children_counted |= record.children_counted;
+                }
+                None => {
+                    work.release(Release::unaddressed(node, record, since));
+                    released += 1;
+                }
+            }
         }
-        None => {
-            work.release(Release::unaddressed(from, record, since));
-            true
+        if record.tokens > 0 {
+            work.closes.add(record.window.clone(), std::mem::take(&mut record.tokens));
         }
     }
+    released
 }
 
 impl RunSlot {
@@ -549,13 +562,17 @@ mod tests {
         };
         let mut entries: OpenEntriesByPropagationWindow = OpenEntriesByPropagationWindow::default();
         let mut work: AfterUnlock = AfterUnlock::default();
-        assert!(release_or_fold(&mut entries, &node, &record(true), Stamp::NONE, &mut work), "no entry: released");
-        assert_eq!(work.releases.len(), 1);
+        let release = |record: &mut ServedPropagationWindow,
+                       entries: &mut OpenEntriesByPropagationWindow,
+                       work: &mut AfterUnlock| {
+            release_served(&node, std::slice::from_mut(record), (Stamp::NONE, Stamp::NONE), Some(entries), work)
+        };
+        assert_eq!(release(&mut record(true), &mut entries, &mut work), 1, "no entry: released");
         let mut entry: OpenEntry = OpenEntry::new(counted.windows[0].clone());
         entry.children_counted = false;
         entries.get_or_insert_with(counted.windows[0].id, || entry);
-        let later: ServedPropagationWindow = record(true);
-        assert!(!release_or_fold(&mut entries, &node, &later, Stamp::NONE, &mut work), "an entry: folded");
+        let mut later: ServedPropagationWindow = record(true);
+        assert_eq!(release(&mut later, &mut entries, &mut work), 0, "an entry: folded");
         let folded: &OpenEntry = entries.get(&counted.windows[0].id).expect("kept");
         assert_eq!((folded.children_counted, folded.carry), (true, later.carry), "it counts for the entry's release");
         assert_eq!(work.releases.len(), 1);

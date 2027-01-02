@@ -912,8 +912,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "P7", "A first poll's release not raised to the state it stabilizes, so a failure reaches no reader of the "
         "state",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, since, work));\n",
-        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, since, work));\n",
+        "            let stamp: Stamp = own_stamp.max(stabilized).max(joined);\n",
+        "            let stamp: Stamp = own_stamp;\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     FaultInjectionTest(
