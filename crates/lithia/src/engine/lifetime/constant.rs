@@ -6,9 +6,9 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
-use crate::engine::graph::parts::{Edge, InputEdges};
-use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef};
+use crate::engine::graph::parts::Edge;
+use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::{drops, ending, support};
@@ -20,39 +20,41 @@ impl dyn AnyNode {
         self.lifetime().constant.load(Ordering::SeqCst)
     }
 
-    /// Whether its body never runs again: it was disposed of, or is a constant, or will be once its last emission, which is
-    /// out, is delivered.
+    /// Whether its body never runs again: it was disposed of, or is a constant, or has ended, or will once its last emission,
+    /// which is out, is delivered.
     #[inline]
     pub(crate) fn runs_no_more(&self) -> bool {
+        support::counts::has_ended(self.lifetime()) || self.is_or_will_be_a_constant()
+    }
+
+    /// Whether it is a constant or was disposed of, or will be a constant once its last emission, which is out, is delivered.
+    fn is_or_will_be_a_constant(&self) -> bool {
         self.visible_state().is_ghost() || self.is_constant() || ending::last_emission_is_out(self.lifetime())
     }
 }
 
-/// Makes `node` a constant if it is at rest and nothing can change it any more, and then the children it leaves so.
-pub(super) fn settle_if_constant(node: &NodeRef) {
+/// Makes `node` a constant if it is at rest and nothing can change it any more, appending the nodes that may leave so.
+pub(super) fn settle_if_constant(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     if !every_parent_changes_no_more(node) || may_be_refreshed(node.as_node()) {
         return;
     }
-    let kept: Option<Box<LostParents>> = {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        if node.runs_no_more() || sched.is_at_work(node.as_node()) {
+    {
+        let sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        // One that has ended at rest may become a constant still, and its children with it.
+        if node.is_or_will_be_a_constant() || sched.is_at_work(node.as_node()) {
             return;
         }
-        make_constant(node.as_node(), &mut sched)
-    };
-    let_go_of_what_a_run_needs(node, kept);
+        node.lifetime().constant.store(true, Ordering::SeqCst);
+    }
+    let_go_of_what_a_run_needs(node, reached);
 }
 
-/// Makes `node`, locked as `sched`, a constant; what it kept for the parents it lost, for `let_go_of_what_a_run_needs`.
-pub(super) fn make_constant(node: &dyn AnyNode, sched: &mut SchedulingState) -> Option<Box<LostParents>> {
-    node.lifetime().constant.store(true, Ordering::SeqCst);
-    sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take())
-}
-
-/// Has `node`, just made a constant, let go of what a run would need and of what it `kept`, and looks at the children that
-/// leaves unable to change. With no lock held.
-pub(super) fn let_go_of_what_a_run_needs(node: &NodeRef, kept: Option<Box<LostParents>>) {
+/// Has `node`, just made a constant, let go of what a run would need and of what it kept for the parents it lost, appending
+/// the children and keyed nodes that may leave unable to change. With no lock held.
+pub(super) fn let_go_of_what_a_run_needs(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let _op: Operation = op::enter();
+    let lost_parents = |runs: &mut RunSchedule| runs.lost_parents.take();
+    let kept: Option<Box<LostParents>> = node.scheduling().lock().run_state_mut().and_then(lost_parents);
     drop(kept);
     node.release_code();
     if let Some(keyed) = node.keyed() {
@@ -62,20 +64,18 @@ pub(super) fn let_go_of_what_a_run_needs(node: &NodeRef, kept: Option<Box<LostPa
     let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
     drop(sender);
     let_go_of_parents(node);
-    let (readers, keyed): (Vec<NodeRef>, Vec<NodeRef>) = {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let readers: Vec<NodeRef> =
-            sched.readers_where(|sub_node: crate::access::sub_nodes::SubNode| node.output_of(sub_node).is_none());
-        let keyed = |creations: &CreatorState| creations.keyed_nodes.iter().cloned().collect::<Vec<NodeRef>>();
-        (readers, sched.creations.as_deref().map(keyed).unwrap_or_default())
-    };
+    let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+    let readers: Vec<NodeRef> =
+        sched.readers_where(|sub_node: crate::access::sub_nodes::SubNode| node.output_of(sub_node).is_none());
     // It refreshes the keyed nodes it made no more.
-    keyed.iter().for_each(last_item::come_to_rest);
+    let keyed = |creations: &CreatorState| creations.keyed_nodes.iter().cloned().collect::<Vec<NodeRef>>();
+    reached.extend(sched.creations.as_deref().map(keyed).unwrap_or_default());
+    drop(sched);
     for reader in readers {
         if let Some(runs) = reader.scheduling().lock().run_state_mut() {
             runs.lost_parents.get_or_insert_default();
         }
-        last_item::come_to_rest(&reader);
+        reached.push(reader);
     }
 }
 
@@ -119,8 +119,7 @@ fn may_be_refreshed(node: &dyn AnyNode) -> bool {
 
 /// Has a constant's parents forget it, which supports it no more.
 fn let_go_of_parents(node: &NodeRef) {
-    let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
-    let Some(list) = parents else {
+    let Some(list) = support::edges::take_parents(node.as_node()) else {
         return;
     };
     for parent in &list {

@@ -18,17 +18,15 @@ pub(crate) struct Lifetime {
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
-    /// Handles that bodies captured, which reach the node.
-    pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,
     /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
     pub(crate) support_edges: AtomicU64,
-    /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
+    /// Parents that block the node, having ended: scoped or blocked (spec §10.2); signed.
     pub(crate) blocking_parents: AtomicU64,
     /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks.
     pub(crate) support_flags: AtomicU32,
-    /// Set by `.scoped()`: only the node's own handles support it.
+    /// Set by `.scoped()`: only handles hold it, its own and those of its readers.
     pub(crate) scoped: AtomicBool,
     /// Whether support may hold the node: it has a body, and is no node a run made that its maker holds or replaced.
     /// Set for good, under the maker's scheduling lock, as its maker leaves it behind (spec §10.1).
@@ -60,9 +58,9 @@ pub(crate) struct WritingNodes {
 pub(crate) struct OutputLifetime {
     /// Outside handles that anchor the host-node through this output, or once that is disposed, the output alone.
     pub(crate) anchors: AtomicUsize,
-    /// Set by `.scoped()`: its readers stop once no outside handle holds it.
+    /// Set by `.scoped()`: it ends, and its readers with it, once neither a handle nor a held reader has it.
     pub(crate) scoped: AtomicBool,
-    /// Whether it blocks its readers, scoped with no outside handle; changed under the host-node's scheduling lock.
+    /// Whether it blocks its readers, scoped and over, for good; changed under the host-node's scheduling lock.
     pub(crate) blocks: AtomicBool,
     /// Whether it supports its readers on its own, its host-node disposed and an outside handle left; changed under the
     /// host-node's scheduling lock.
@@ -87,7 +85,6 @@ impl Lifetime {
             #[cfg(feature = "test-util")]
             counted: AtomicBool::new(true),
             anchors: AtomicUsize::new(1),
-            captured: AtomicUsize::new(0),
             support: Mutex::new(None),
             support_edges: AtomicU64::new(0),
             blocking_parents: AtomicU64::new(0),
@@ -102,11 +99,9 @@ impl Lifetime {
         }
     }
 
-    /// Appends to `out` the nodes whose bodies may write this node and are alive.
-    pub(crate) fn live_writers_into(&self, out: &mut Vec<NodeRef>) {
-        if let Some(writers) = self.writing_nodes.lock().as_deref() {
-            out.extend(writers.nodes.iter().filter_map(WeakNodeRef::upgrade));
-        }
+    /// Whether handles alone keep the node: it is scoped, or its maker's next run replaced it (spec §10.1, §10.2).
+    pub(crate) fn lives_by_handles_alone(&self) -> bool {
+        self.scoped.load(Ordering::SeqCst) || !(self.is_supportable() || self.is_held())
     }
 
     /// How many of the node's support edges come from the nodes that may write it.

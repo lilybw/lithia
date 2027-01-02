@@ -98,7 +98,7 @@ pub(crate) struct SchedulingState {
     pub(crate) unframed_writes_allowed: bool,
     /// On a chain root: writes delivered unframed whose propagation windows may still be under way, made by the first.
     pub(crate) waves: Option<Box<UnframedWaves>>,
-    /// Its writer edges count on its targets: set once it registered as their writer.
+    /// Its writer edges count on its targets: from its making until its body is gone for good.
     pub(crate) registered: bool,
     /// When the time of a node marked to end with its next emission is over, once a task of its work has begun it; all of
     /// them keep to it (spec §10.1).
@@ -117,10 +117,8 @@ pub(crate) struct RunSchedule {
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
     /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
-    /// first, once it declined one, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
+    /// first, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
     pub(crate) ran_at: Stamp,
-    /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
-    pub(crate) owes_a_run: bool,
     /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
     /// node is looked at each time it may have come to rest (spec §10.5).
     pub(crate) lost_parents: Option<Box<LostParents>>,
@@ -135,7 +133,6 @@ impl RunSchedule {
             run_in_flight: None,
             handover: ServedList::new(),
             ran_at: Stamp::NONE,
-            owes_a_run: false,
             lost_parents: None,
             rate: crate::engine::diag::RateWindow::new(),
         }
@@ -358,9 +355,11 @@ impl SchedulingState {
         })
     }
 
-    /// Lets go of the holdover's keyed nodes into `out`.
+    /// Lets go of the holdover's keyed nodes into `out`, as a run ends: it has decided on those it took over, also where
+    /// it panicked as it compared what one captured.
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
         if let Some(creations) = self.creations.as_deref_mut() {
+            creations.keyed_nodes.iter().for_each(|node: &NodeRef| node.lifetime().set_undecided(false));
             creations.holdover.drain_into(out);
         }
     }
@@ -380,7 +379,7 @@ impl SchedulingState {
         self.run_slot().is_some() || self.queued || !self.handover().is_empty() || self.releasing
     }
 
-    /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
+    /// Whether `node`, whose state this is, is at work: a run of it is under way or queued, or it awaits a load, so it
     /// may still emit (spec §10.1).
     pub(crate) fn is_at_work(&self, node: &dyn AnyNode) -> bool {
         self.run_slot().is_some()
@@ -389,12 +388,11 @@ impl SchedulingState {
             || self.awaits_a_load(node, None, 0)
     }
 
-    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
+    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued.
     pub(crate) fn next_run_is_due(&self, node: &dyn AnyNode) -> bool {
         let runs = |runs: &RunSchedule| {
             !runs.handover.is_empty()
                 || !runs.entries.is_empty()
-                || runs.owes_a_run
                 || runs.run_in_flight.as_ref().is_some_and(RunSlot::has_a_successor_due)
         };
         self.queued

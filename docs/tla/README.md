@@ -952,16 +952,21 @@ step below is one lock section or one atomic operation of the engine.
 - Creation: a node is linked to its parents with its first handle, then joins its maker's generation or takes support's
   self-reference, then registers with the nodes it writes. Its maker's next run releases the generation; a keyed node
   is held over, and is taken over or released before that run ends; one that is over by then is released, and made anew.
-  `.scoped()` turns a node into one its handles alone keep. A node its maker holds below a scoped one that is let go of
-  ends, at rest too and whether or not the maker is supported, and leaves the maker, whose next run makes it anew.
-- Support: each node counts its anchor and its supported parents, maker and writers. A crossing, under the node's lock,
-  brings its state in line with its count and adds or takes one below. A node whose crossing leaves another behind it
-  is marked, with a cascade in flight, until nothing below it lags. A rise returns its handle only once what it reaches
-  is supported. It adds its anchor. The first on a node always settles it; any other looks at the node once, and if that
-  is supported, unmarked and not on its last emission it is done, else it settles the node too. One that settled walks
-  on below, as far as nodes are marked or were not in line.
-  A fall settles the node it left, and what it lets go of is freed in a step of its own. `InSteps` splits a fall in
-  two, its lock held between.
+  A node its maker holds below a scoped one that is let go of ends, at rest too and whether or not the maker is
+  supported, and leaves the maker, whose next run makes it anew.
+- Nodes that live by handles (`LivesByHandles`): a scoped node, and one that its maker's next run replaced. Each lives
+  by its own handles and by those of what reads it, directly or through other nodes, and while it lives it supports what
+  any node does. A reader without a handle doesn't keep it, at work or not, nor does a capture; and it has no last
+  emission: as the last of those handles goes, what was written to it is delivered, its work is cancelled, and it ends.
+- Support: each node counts its anchor and its supported parents, maker and writers. As a count falls to zero, a crossing
+  settles the node under its lock: it ends, unless its work keeps it for one more emission. An end is final: the node
+  gives back each edge it counts for and never runs again, and a handle on it holds a constant. What refers to it keeps
+  it in memory; once nothing does, it is freed, in a step of its own.
+- Taking a handle: it is counted first, then the thread looks at the node, and settles it unless it is in line: then the
+  handle keeps the node, or finds that it has ended. A settling that finds nothing shows the node let go of, or marked,
+  and reads the count again; `InSteps` splits that in two, the lock held between.
+- A body that may still run supports what it may write. A node that ends or is disposed of in the middle of its run gives
+  back the edges to what it writes as its body is dropped, after that run.
 - `dispose`: one node, once its last value has reached every child. It gives back each edge it counts for, and disposes
   of nobody else: a child left without a parent is a constant while something holds it, else it goes. The engine takes
   the node's lock three times for it, the spec one step: the comment at `Dispose` says why that is enough.
@@ -969,9 +974,7 @@ step below is one lock section or one atomic operation of the engine.
   work that loses its support ends with its next emission (`oneMore`), or without one as its work or its 10 seconds are
   over, unless something reaches it before that. From then on it is over (`over`), whatever reaches it: it takes no
   change and starts no run, and ends once that emission is delivered. A handle on it holds a constant. `Runs` adds the
-  task between a due run and its start, which declines the run of a node that was asked to go.
-- In a model without `AtWork` a node of `Runs` declines a run while nothing reaches it, and owes it until something does
-  (`MCOwedRun`).
+  task between a due run and its start, which declines the run of a node that lives by handles and has none left.
 
 Values and the order of runs are `Scheduling.tla`'s.
 
@@ -979,25 +982,20 @@ Values and the order of runs are `Scheduling.tla`'s.
 
 | Property | Says |
 | --- | --- |
-| `CountsExact`, `CountsMatch`, `StateFollows` | Every anchor count is the number of outside handles; every count is its anchor plus its edges from supported nodes whenever no lock is held; at rest every state follows its count. |
+| `CountsExact`, `CountsMatch`, `StateFollows` | Every anchor count is the number of outside handles; every count is its anchor plus its edges from supported nodes whenever no lock is held; at rest a node that has not ended is reached, or on its last emission. |
 | `RefsHeld`, `GenerationsExact` | What a living node or a running body refers to lives; a node is in the generation of the maker it names, and only there. |
-| `LetGoSound`, `LastRefSound` | Support lets go of no node an anchor reaches, and none such is freed, but a scoped or disposed one. |
-| `HeldIsSupported` | What a handle in someone's hands reaches is supported, and doesn't end with its next emission. |
-| `SupportHolds`, `SupportExact`, `NoLeak` | At rest support holds what an anchor reaches, and nothing else that is on no cycle and below none. |
-| `DeclinedIsOwed`, `OwedRunComes` | A run that support declines is owed; at rest a node owes one only while nothing reaches it. |
-| `BehindIsShown`, `MarksLift` | A supported node with one behind its count below it is marked; at rest no mark is left but on a cycle, whose marks may wait for each other. |
-| `GhostsReleased`, `DisposalRerunsNobody` | A disposed node holds nothing and is supported by nothing again; disposing of one puts nobody to work. |
+| `HeldIsSupported`, `EndsUnreached` | What a handle in someone's hands reaches, or a body that may still run writes, is supported and not marked to end, and doesn't end, unless it is disposed of. |
+| `SupportHolds`, `SupportExact` | At rest support holds what an anchor reaches, and the nodes that have not ended are those, and what a cycle holds. |
+| `GhostsReleased`, `DisposalRerunsNobody` | A node that has ended or was disposed of holds nothing, and support doesn't hold it; disposing of one puts nobody to work. |
 | `Progress`, `Acyclic` | lithia comes to rest ([Termination without fairness](#termination-without-fairness)). |
 | `OneEnds` | A node ends once, its last emission delivered, and nothing of it comes after. |
 | `LastChangeSeen`, `NothingComesOnceBlocked` | No change is on its way to a node as it is over, and none is lost before; a scoped node blocks its readers only once its last value has reached them. |
-| `EndsUnreached` | No node comes to be over that a handle in someone's hands reaches, or one whose rise has settled it. |
-| `WorkNeedsPotential`, `WorkOnlyWhereSupported` | Work starts only at a supported node, but for a value that comes from a node let go of at work, or one that was asked to go. |
-| `WorkIsHeld`, `WorkIsNotCutShort` | A node at work lives and is supported, and stops only as its run ends, or as it is scoped, replaced or disposed of. |
-| `CancelledRunStops`, `ScopedRunIsCancelled` | What was asked to go, and nothing keeps, is not at work; a scoped node has no last emission. |
-| `HeldOverIsReplaced`, `ReplacedIsLetGo` | A maker that ends replaces only what it held over and had not taken over yet; support holds no replaced node. |
-| `LeftBehindIsOrdinary` | What a maker that is gone made is supported exactly as a node made outside with the same parents. |
-| `MadeIsSupported`, `KeyFindsNoneThatIsOver` | At rest a supported maker holds supported nodes alone; its run takes back by key no node that is over. |
-| `DueIsAtWork`, `LastRunStarts`, `DeclineOnlyWhereAsked`, `CancelledStartsNoRun` | With `Runs`: a due run is there for a change nothing has served; it starts before its node ends, unless its node was asked to go, and then it does not start. |
+| `WorkNeedsPotential` | Work starts only at a supported node, but for a value that comes from a node let go of at work, or one that lives by handles. |
+| `WorkIsNotCutShort` | A node at work ends only once its last emission is out, or as it lives by handles or is disposed of. |
+| `CancelledRunStops`, `ScopedRunIsCancelled` | A node that lives by handles and has none left is not at work once it is settled, and it has no last emission. |
+| `HeldOverIsReplaced`, `ReplacedIsLetGo` | A maker that ends replaces only what it held over and had not taken over yet; support's own hold is on no replaced node. |
+| `KeyFindsNoneThatIsOver` | A maker's run takes back by key no node that is over. |
+| `DueIsAtWork`, `LastRunStarts`, `DeclineOnlyWhereAsked`, `CancelledStartsNoRun` | With `Runs`: a due run is there for a change nothing has served; it starts before its node ends, unless that lives by handles and has none left: then it does not start. |
 | `GoneInTheEnd`, `UnreachedIsCulled` | Once only bodies' runs are left, what no handle reaches is gone, if it is on no cycle and below none, but for a cycle that a scoped node blocks; under `WhateverBodiesDo`, also where bodies run for ever or hang. |
 
 ### Models
@@ -1006,26 +1004,26 @@ Their states and depths are in [`counts.tsv`](models/counts.tsv).
 
 | Model | Graph and load |
 | --- | --- |
-| `MCReturn` | An effect on `a` and its child, on the effect and `y`: handles move between threads, bodies clone what they captured, and a block's lease ends. |
 | `MCWriter` | An effect on `x` kept by its child; a writer of `x` is made. |
 | `MCGeneration` | An effect makes a node in its run, which may be scoped; another on that node is made outside, and the maker's next run releases it. |
 | `MCScoped` | A scoped effect, its reader, and a writer of the reader, whose body keeps it. |
 | `MCKeyed` | An effect makes a keyed source, read by an effect made outside; the maker's next run holds the source over, then takes it over or releases it. |
 | `MCDisposal` | Two sources, an effect on both and its child, made later: disposing of a source, and of the effect before or after its child is made. |
-| `MCFastRise` | A source and an effect on it: the source's last handle drops while two threads clone it from the effect's body. |
 | `MCSkip` | A chain of three, whose first and last handles drop on two threads. |
-| `MCHubRise` | A hub with two readers: a handle on the hub, cloned while it is supported, costs the walk of the hub alone. |
-| `MCRaisedInItsFall` | A chain of three, each fall in steps: one node is raised while it falls, and another thread's rise finds it as it was. |
-| `MCCloneOntoARise` | A scoped node loses its last handle, and two threads clone it while its two readers fall. |
-| `MCOwedRun` | A held source, and a node on it that a maker's rerun replaced: a run of that comes due, and a state reader takes the first handle on it. |
+| `MCTakenAsItEnds` | A chain of three, each let go of in steps: handles drop, bodies clone what they captured and a block's lease ends, on three threads. |
+| `MCTakenAtItsLast` | A node let go of in steps while a run of it is due or under way: a state reader takes a handle on it before, as and after it is marked to end with its next emission. |
+| `MCReadAsReplaced` | A held source, and a node on it that a maker's rerun replaced, its run due or not: a state reader takes a handle on it. |
 | `MCLastRun` | A source and an effect on it, scoped or not, whose last handles drop while the effect's run is due, taken up, started, declined or overtaken. |
 | `MCLastChain`, `MCLastChainLonger` | A chain of three held at both ends, whose handles drop and are cloned while any of it is at work; with steps for a last emission, a new handle, a change and the drop. |
-| `MCLastDiamond`, `MCLastTriangle` | A node on two paths from one source: one side's last value comes while the other still runs; the last node writes the source it brought back. |
+| `MCLastDiamond`, `MCLastTriangle` | A node on two paths from one source: one side's last value comes while the other still runs; the last node writes the source. |
 | `MCWorkWriter` | A body that writes a second source, made while the model runs, and a held node on that source. |
+| `MCWrittenAsReplaced`, `MCWrittenAsDisposed` | A body at work whose node is replaced by its maker's rerun, or disposed of: a node it writes is held only through a reader. |
+| `MCWrittenAsScoped` | The same body, at a node that is scoped and loses its handle while a reader of it is held. |
+| `MCClockReplaced` | A clock that its maker's rerun replaced, and two readers made outside it, one held and one not, whatever bodies do. |
 | `MCLastDisposed`, `MCLastRunDisposed` | A source, a node on it and one on both: either of the first two is disposed of while any is at work, or while the second's run is due or taken up. |
 | `MCLastForeverBelow` | A chain of three, whose body in the middle emits for ever, or hangs. |
 | `MCLastMaker`, `MCLastRunMaker` | A maker and two nodes it made, one on the other: it ends for good, or runs again. |
-| `MCLastMakerLoop` | A maker and a node it made that reads and writes one source: a cycle, which the maker's rerun ends unless a node made outside reads the made one. |
+| `MCLastMakerLoop` | A maker and a node it made that reads and writes one source: a cycle, which the maker's rerun ends unless a held node made outside reads the made one. |
 | `MCLastKeyed`, `MCLastKeyedMade`, `MCLastKeyedDisposed` | A maker of a keyed node ends, is let go of or is disposed of while its rerun has yet to take that node over; or that node is over, or let go of below a scoped source. |
 | `MCLastRunReplaced`, `MCLastReplacedDisposed` | A maker's rerun replaces a node whose own run is due, and which a reader, or only a disposed source's last value, still holds. |
 | `MCLastScoped`, `MCLastRunScoped` | A chain of three, each held, whose middle one is scoped and loses its handle at work, or with its run due. |
@@ -1038,23 +1036,27 @@ What the rules need:
 
 - Cycles. Nodes that hold each other live on after their last handle. A cycle ends as one of its nodes is disposed of,
   as the scoped source it reads is let go of, or as the body that made it runs again and replaces it. The last does not
-  hold while something made outside reads the replaced node: that reader keeps the cycle, also once the maker is gone.
-- Marks. Did a rise return its handle while a cascade it met is still under way, a later fall could free what the handle
-  reaches, in a chain of three already. So a crossing marks its node, under that node's
-  lock, if one below it now lags, and a rise walks on below a marked node. Three nodes behind their count need no mark:
-  one still being made, one on its last emission, and one below a scoped node that a rise is bringing back.
-- The look. After adding its anchor, a rise may stop only at a node that is supported, has no mark and is not on its
-  last emission, all three read at once. The first handle settles its node even so: a node that its maker's rerun
-  replaced and a held source still supports is in line, though nothing reaches it, and may owe a run.
+  hold while a held node made outside reads the replaced one: that reader's handle keeps the cycle, also once the maker
+  is gone.
+- An end is final. Nobody can see it, but below a node that lives by handles: a node that nothing reaches, and that no
+  body may still write, has no change to come, and its value is its last. So nothing has to walk down and bring nodes
+  back, and a count that reaches zero is an end. It holds only because a body that may still run supports what it
+  writes: without that, a write of a replaced or a scoped block, or of one that outlived its node's disposal, reached
+  nobody, though a handle was held below.
+- A node that lives by handles can end while a node that reads it lives on, or while a body has captured it: whoever
+  takes a handle on it then, or on a node that only reads it, finds its last value.
+- Its handles are read under its own lock, as it is settled: one taken on a reader meanwhile counts as taken after. Who
+  may have held it settles it: the last handle dropped at a node below it, and the end of one that had a handle.
+- A reader at work can't be let keep it: each value of a clock puts the reader to work, so one that is slower than the
+  clock is at work whenever the clock is settled, and both go on for good though nobody holds either.
+- The look. A handle is counted first. It may then stop at a node that has not ended, shows itself neither let go of nor
+  marked, and is settled otherwise. The first handle needs no more than any other.
 - What keeps a node until it rests, as a parent is disposed of, needs no look: something supports the node as it is
   counted, and a fall that began before reads it together with the count that decides (L41).
-- A fall shows its node unsupported, then reads the count that decides: an anchor added in between is either read there,
-  or finds the node down and raises it.
-- A maker's edge may be taken back after its lock was released, if the edge itself says whether it was counted: that is
-  settled only by the maker's crossings, under its lock. Reading the maker's state at the later time takes back an edge
-  that was never counted.
+- A settling that finds nothing shows its node let go of, or marked, then reads the count that decides: an anchor added
+  in between is either read there, or finds the node so and settles it again.
 - The last emission. Settling reads the count and the work together. A handle on such a node lifts the state before it
-  returns, and need walk no further: what is below was supported all along. An emission is the last only with no other run
+  returns: what is below was supported all along. An emission is the last only with no other run
   due or under way and no other load awaited, older or newer. The time limit begins as the last run starts. It strikes
   during a delivery too: beside an older load that hangs, a body that goes on emitting has no last one.
 - A node with its next emission as its last takes changes still: those of a parent that lives, where it also reads a
@@ -1064,54 +1066,46 @@ What the rules need:
   whoever delivered the first would end the node before the second had arrived. As it is, one step sets it and whoever
   took that step ends the node, once delivered.
 - Makers. What a maker leaves behind as it ends is settled as any node is. What its next run replaced goes at once,
-  whatever else it reads, support's hold with it; a keyed node that a disposed maker's run had not taken over yet is
-  replaced too. A replaced node starts a due run only if a handle, a reader or a capture holds it: neither its task nor
-  a parent's last value does.
-- Scoped nodes. The run of one that lost its handles is cancelled. It blocks its readers only as they take what it had
-  written, and a handle on it again blocks nothing, until its last emission is out: from then on it blocks for good,
-  whatever its handles say as it ends, or what is below would follow a constant for ever. What a maker holds
-  below it ends, at rest too: kept, it would be found by its key, and follow nothing. A reader at work as it is blocked
-  goes after its next emission, so the slower path of a diamond may miss the last value.
+  whatever else it reads, unless a handle on it or on what reads it is held; a keyed node that a disposed maker's run had
+  not taken over yet is replaced too. What reads it lives on by another parent, if it has one.
+- Scoped nodes. One that lost its handles ends once its readers have taken what was written to it, unless a handle is
+  taken before that. As it ends it blocks them, for good, or what is below would follow a constant for ever. What a maker
+  holds below it ends, at rest too: kept, it would be found by its key, and follow nothing. A reader at work as it is
+  blocked goes after its next emission, so the slower path of a diamond may miss the last value.
 
 Undoing each rule (`tla_fault_injection.py`):
 
 | Rule undone | Model | Fails |
 | --- | --- | --- |
 | A keyed node a maker's run releases gives back the maker's edge (L4) | `MCKeyed` | `CountsMatch` |
-| A crossing reads the count under the node's lock (L30) | `MCFastRise` | `BehindIsShown` |
-| A rise walks below a node marked with a cascade in flight (L32) | `MCReturn` | `HeldIsSupported` |
-| A mark stays while a node below it lags (L34) | `MCReturn` | `BehindIsShown` |
-| A crossing up that leaves a node behind marks its node (L35) | `MCReturn` | `BehindIsShown` |
-| A rise stops at no node marked with a cascade in flight (L39) | `MCCloneOntoARise` | `HeldIsSupported` |
-| A rise stops at no node on its last emission (L40) | `MCLastChain` | `HeldIsSupported` |
-| A fall reads the count that decides only once its node shows itself let go of (L41) | `MCRaisedInItsFall` | `BehindIsShown` |
-| A maker's edge counts only while the maker is supported (L42) | `MCGeneration` | `CountsMatch` |
-| Nothing supports a disposed node again (L43) | `MCDisposal` | `GhostsReleased` |
-| What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `LeftBehindIsOrdinary` |
+| A handle stops at no node on its last emission (L40) | `MCLastChain` | `HeldIsSupported` |
+| A fall ends its node by the count it reads then, not by the crossing that began it (L41) | `MCTakenAsItEnds` | `EndsUnreached` |
+| A node ends once, whatever settles it after (L43) | `MCDisposal` | `CountsMatch` |
+| What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `CancelledRunStops` |
 | A node at work is kept for its last emission (L45) | `MCLastChain` | `WorkIsNotCutShort` |
-| Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `EndsUnreached` |
+| Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `Acyclic` |
 | An emission is not the last while another run or load may still bring one (L47) | `MCLastRun` | `LastRunStarts` |
 | A run that hangs is ended by the limit (L50) | `MCLastForeverBelow` | `UnreachedIsCulled` |
 | A scoped node's readers are settled as it blocks them (L51) | `MCLastPriceRates` | `GoneInTheEnd` |
-| A scoped node's run stops as its last handle goes (L52) | `MCLastScoped` | `ScopedRunIsCancelled` |
-| Support lets go of a replaced node, though a rise came first (L53) | `MCLastKeyedMade` | `ReplacedIsLetGo` |
-| A replaced node that nothing holds starts no run (L54) | `MCLastRunMaker` | `CancelledStartsNoRun` |
-| A replaced node that a reader holds starts its run (L55) | `MCLastRunReplaced` | `DeclineOnlyWhereAsked` |
+| The run of a node that lives by handles stops as the last goes (L52) | `MCClockReplaced` | `CancelledRunStops` |
+| Support lets go of a replaced node (L53) | `MCClockReplaced` | `ReplacedIsLetGo` |
+| A node that lives by handles and has none starts no run (L54) | `MCLastRunMaker` | `CancelledStartsNoRun` |
+| A replaced node that a held reader holds starts its run (L55) | `MCLastRunReplaced` | `DeclineOnlyWhereAsked` |
 | What was written to a source comes before its disposal (L56) | `MCLastDisposed` | `LastChangeSeen` |
-| The first handle on a node settles it, in line or not (L57) | `MCOwedRun` | `OwedRunComes` |
-| A run that support declines is owed (L58) | `MCOwedRun` | `DeclinedIsOwed` |
-| A crossing up marks its node where another's cascade is in flight below (L59) | `MCRaisedInItsFall` | `HeldIsSupported` |
-| A mark stays while a node below it is marked (L60) | `MCRaisedInItsFall` | `HeldIsSupported` |
 | Scoping a node takes it out of its maker's generation (L61) | `MCGeneration` | `GenerationsExact` |
 | A node ends once its last emission is delivered (L62) | `MCLastChain` | `OneEnds` |
 | A maker's run takes back no node that is over (L63) | `MCLastKeyedMade` | `KeyFindsNoneThatIsOver` |
-| A node a maker holds below a scoped one let go of ends at rest too (L64) | `MCLastKeyedMade` | `MadeIsSupported` |
-| A scoped node that is over blocks for good, whatever its handles say (L65) | `MCLastPriceRates` | `GoneInTheEnd` |
+| A node that lives by handles lives by those of its readers too (L66) | `MCWrittenAsReplaced` | `EndsUnreached` |
+| A node disposed of at work supports what its body writes until that is dropped (L67) | `MCWrittenAsDisposed` | `CountsMatch` |
+| A handle stops at no node that shows itself let go of (L68) | `MCTakenAsItEnds` | `HeldIsSupported` |
+| A reader without a handle keeps no node that lives by handles (L69) | `MCClockReplaced` | `SupportExact` |
+| A reader's last handle settles what it alone held (L70) | `MCClockReplaced` | `SupportExact` |
+| A held reader that ends settles what it alone held (L71) | `MCClockReplaced` | `SupportExact` |
 
-Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or have a key; a load that hangs until
-the limit; the source that an async block holds until it ends; the handles outputs count for themselves, which a loom
-model checks. Bodies emit a bounded number of times but in `MCLastForeverBelow`. A rise adds to a node's children and
-marks the node in one step, since that node's lock covers both.
+Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or
+have a key; a load that hangs until the limit; the source that an async block holds until it ends; a write as a body's
+captures are dropped; the handles outputs count for themselves, which a loom model checks. Bodies emit a bounded number
+of times but in `MCLastForeverBelow`.
 
 ## AsyncBlock
 
@@ -1457,7 +1451,7 @@ models at once needs `-Xmx` per process, since each otherwise sizes its heap for
 
 ```sh
 cd docs/tla/models
-../tlc.sh MCReturn
+../tlc.sh MCSkip
 ```
 
 CI runs each model through [`.github/scripts/tlc.py`](../../.github/scripts/tlc.py), which also checks its
@@ -1497,8 +1491,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as FI tests in
-[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 128 of
-the 157 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
+[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 126 of
+the 158 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
 quick` runs each against the quick tier. That tier misses S5 and S35, an absorbed change that joins a handover, which
 `MCWhole` and `MCCutAbsorb` reach only after 234 504 and 78 580 states. Each row's depth is the shallowest tried that
 catches its model's first rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. `docs/VERIFICATION.md` gives

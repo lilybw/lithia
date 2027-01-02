@@ -15,7 +15,7 @@ use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
-use crate::engine::sync::{Mutex, MutexGuard};
+use crate::engine::sync::{AtomicUsize, Mutex, MutexGuard};
 use crate::expand::capture;
 
 /// A lease shared by the handles one `move` block took over.
@@ -81,7 +81,7 @@ impl Held for NodeHandle {
 pub(crate) struct HeldAsByAHandle(NodeHandle);
 
 impl HeldAsByAHandle {
-    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.
+    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed, as that settles the node.
     pub(crate) fn new(node: NodeRef, output_index: Option<u32>) -> HeldAsByAHandle {
         let handle: NodeHandle = NodeHandle { node, output_index, part: HandlePart::Value };
         add_outside(&handle, 1);
@@ -102,44 +102,29 @@ impl Drop for HeldAsByAHandle {
 
 /// Counts `count` more outside handles of `held`, which anchor its node, and for an output, hold what depends on it.
 pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
-    support::rise::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
+    // Before its host-node's, which decides whether both are looked at.
     if let Some(output) = held.output() {
         output.anchors.fetch_add(count, Ordering::SeqCst);
-        settle_own_count(held, output);
     }
+    support::counts::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
 }
 
-/// Takes back one outside handle of `held`; the last may let go of its node (spec §10.1), or of what depends on a
-/// scoped output (spec §10.2).
+/// Takes back one outside handle of `held`; the last may let go of its node, or of a scoped output (spec §10.1, §10.2).
 pub(crate) fn drop_outside<P: Held>(held: &P) {
-    if let Some(output) = held.output() {
-        let before: usize = output.anchors.fetch_sub(1, Ordering::SeqCst);
-        debug_assert!(before > 0, "lithia: an output's handle dropped a count it did not hold");
-        if before == 1 {
-            settle_own_count(held, output);
-        }
-    }
-    support::counts::drop_anchor(held.as_node().lifetime(), || held.handle().node);
-}
-
-/// An outside handle of `held`, an `output`, came, or its last one went: if it is scoped or its host-node disposed, what
-/// depends on it goes on or stops.
-fn settle_own_count<P: Held>(held: &P, output: &OutputLifetime) {
-    crate::engine::sync::seq_cst_handshake();
-    if (output.scoped.load(Ordering::SeqCst) || held.as_node().visible_state().is_ghost())
-        && let NodeHandle { node, output_index: Some(index), .. } = held.handle()
-    {
-        support::edges::settle_output(&node, index);
+    let is_the_last = |anchors: &AtomicUsize| -> bool {
+        let before: usize = anchors.fetch_sub(1, Ordering::SeqCst);
+        debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
+        before == 1
+    };
+    let of_its_output: bool = held.output().is_some_and(|output: &OutputLifetime| is_the_last(&output.anchors));
+    if is_the_last(&held.as_node().lifetime().anchors) || of_its_output {
+        support::counts::settle_later(held.handle().node);
     }
 }
 
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
 pub(crate) fn count_new_handle<P: Held>(node: &P, writes: bool) -> bool {
-    if capture::capture(writes, || node.handle().node) {
-        node.as_node().lifetime().captured.fetch_add(1, Ordering::SeqCst);
-        return true;
-    }
-    anchor_outside(node, writes)
+    capture::capture(writes, || node.handle().node) || anchor_outside(node, writes)
 }
 
 /// Counts an outside handle, which anchors its node unless it only reads a plain source node; returns false.
@@ -162,35 +147,24 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: boo
     if !capture::capture(writes, || node.handle().node) {
         return;
     }
-    if count.count.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let handle: NodeHandle = node.handle();
-    node.as_node().lifetime().captured.fetch_add(1, Ordering::SeqCst);
-    let lease: SharedLease = capture::lease();
-    lease.take(handle.clone(), anchoring);
-    let _ = count.lease.set(lease);
-    if anchoring {
-        capture::moved(handle);
+    if !count.count.swap(true, Ordering::Relaxed) && anchoring {
+        let lease: SharedLease = capture::lease();
+        lease.take(node.handle());
+        let _ = count.lease.set(lease);
+        capture::moved(node.handle());
     }
 }
 
 /// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1).
 pub(crate) fn count_dropped_handle<P: Held>(node: &P, count: &HandleAnchoring, anchoring: bool) {
-    if count.count.load(Ordering::Relaxed) {
-        let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(&node.handle()));
-        if !ended {
-            let before: usize = node.as_node().lifetime().captured.fetch_sub(1, Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
-            return;
-        }
-    }
-    if anchoring {
+    let captured: bool = count.count.load(Ordering::Relaxed)
+        && count.lease.get().is_none_or(|lease: &SharedLease| lease.release(&node.handle()));
+    if anchoring && !captured {
         drop_outside(node);
     }
 }
 
-/// The handles one `move` body took over, by node and output. A one-shot block ends its lease when it is
+/// The anchoring handles one `move` body took over, by node and output. A one-shot block ends its lease when it is
 /// dropped: the handles it moved out and that live on count as outside handles from then on.
 pub(crate) struct Lease(Mutex<LeaseState>);
 
@@ -202,7 +176,6 @@ struct LeaseState {
 /// The live handles of one node, or of one output, under a lease.
 struct LeasedHandles {
     handle: NodeHandle,
-    anchoring: bool,
     count: usize,
 }
 
@@ -219,11 +192,11 @@ impl Lease {
     }
 
     /// Counts one more handle as `handle` under the lease.
-    pub(crate) fn take(&self, handle: NodeHandle, anchoring: bool) {
+    pub(crate) fn take(&self, handle: NodeHandle) {
         let mut guard: MutexGuard<'_, LeaseState> = self.0.lock();
         match guard.held.iter_mut().find(|held: &&mut LeasedHandles| held.is_of(&handle)) {
             Some(held) => held.count += 1,
-            None => guard.held.push(LeasedHandles { handle, anchoring, count: 1 }),
+            None => guard.held.push(LeasedHandles { handle, count: 1 }),
         }
     }
 
@@ -253,15 +226,12 @@ impl Lease {
             let mut guard: MutexGuard<'_, LeaseState> = self.0.lock();
             // Counted before the lease ends, so a leased handle another thread drops as an outside
             // handle afterwards takes off an anchor that is there.
-            for held in guard.held.iter().filter(|held: &&LeasedHandles| held.anchoring) {
+            for held in &guard.held {
                 add_outside(&held.handle, held.count);
             }
             guard.ended = true;
             std::mem::take(&mut guard.held)
         };
-        for LeasedHandles { handle: NodeHandle { node, .. }, count, .. } in ended {
-            let before: usize = node.lifetime().captured.fetch_sub(count, Ordering::SeqCst);
-            debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
-        }
+        drop(ended);
     }
 }

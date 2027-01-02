@@ -18,14 +18,13 @@ use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::run_slot::RunSlot;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::constant;
-use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::counts::{add, count, flags_of, settle_later};
+use crate::engine::lifetime::support::counts::{add, count, end, flags_of, settle_later};
 use crate::engine::lifetime::support::edges::leave_maker;
 use crate::engine::lifetime::support::flags::{
     BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
 };
+use crate::engine::lifetime::{constant, last_item};
 use crate::engine::protocol;
 use crate::engine::run::emit::OwnValueGivenBy;
 use crate::engine::sync::AtomicU32;
@@ -57,7 +56,7 @@ fn mark_last_emission_out(lifetime: &Lifetime) -> bool {
 }
 
 /// Whether support keeps `node`, locked as `sched`, though nothing reaches it: it has yet to emit, or to end having done so.
-/// One its maker replaced isn't kept: neither support nor its maker holds it.
+/// One that lives by handles alone goes with the last of them.
 pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     let lifetime: &Lifetime = node.lifetime();
     let flags: u32 = flags_of(lifetime);
@@ -65,15 +64,13 @@ pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &Scheduli
     // Its maker holds it up, but a scoped parent that went has let go of it: it ends though it is at rest.
     let is_blocked: bool = flags & BY_CREATOR != 0 && count(&lifetime.blocking_parents) > 0;
     (is_at_work || is_blocked)
-        && (lifetime.is_supportable() || lifetime.is_held())
-        // A scoped one goes with its last handle.
-        && !lifetime.scoped.load(Ordering::SeqCst)
+        && !lifetime.lives_by_handles_alone()
         && !node.visible_state().is_ghost()
         && !node.is_constant()
 }
 
-/// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether that changed
-/// anything, so that its work is to look at its time.
+/// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether it is marked
+/// now and was not before, so that its work is to look at its time.
 pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bool) -> bool {
     let flags: &AtomicU32 = &node.lifetime().support_flags;
     let was_marked: bool = is_marked(node.lifetime());
@@ -83,7 +80,7 @@ pub(super) fn set_mark(node: &dyn AnyNode, sched: &mut SchedulingState, ends: bo
         sched.last_emission_due_by.take();
         flags.fetch_and(!ENDS_WITH_NEXT_EMISSION, Ordering::SeqCst);
     }
-    ends != was_marked
+    ends && !was_marked
 }
 
 /// How long a node that is to be culled may go on without an emission.
@@ -173,21 +170,27 @@ pub(super) fn settle_at_rest(node: &NodeRef) {
 /// as out, with no lock held.
 pub(crate) fn end_after_last_emission(node: &NodeRef) {
     let _op: Operation = op::enter();
-    let kept: Option<Box<LostParents>> = {
+    let mut reached: Vec<NodeRef> = Vec::new();
+    {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         // Disposed of meanwhile.
         if node.visible_state().is_ghost() {
             return;
         }
-        if count(&node.lifetime().blocking_parents) > 0 {
-            // For good, though it lets go of the parents that block it.
-            add(&node.lifetime().blocking_parents, 1);
-        }
-        constant::make_constant(node.as_node(), &mut sched)
-    };
+        end(node.as_node(), &mut sched, &mut reached);
+    }
+    reached.into_iter().for_each(settle_later);
+    stop(node);
+}
+
+/// Stops the work of `node`, a constant that has just ended, and lets go of what a run would need. With no lock held.
+pub(super) fn stop(node: &NodeRef) {
+    let _op: Operation = op::enter();
+    drop(node.lifetime().support.lock().take());
     leave_maker(node);
-    settle_later(node.clone());
     protocol::lifecycle::retire(node);
     node.visible_state().drop_every_load().wake();
-    constant::let_go_of_what_a_run_needs(node, kept);
+    let mut reached: Vec<NodeRef> = Vec::new();
+    constant::let_go_of_what_a_run_needs(node, &mut reached);
+    reached.iter().for_each(last_item::come_to_rest);
 }

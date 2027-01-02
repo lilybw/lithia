@@ -16,8 +16,6 @@ lithia = { workspace = true, features = ["lita-access"] }
 mimalloc = { workspace = true, optional = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true, optional = true }
-tracing-subscriber = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
@@ -54,11 +52,6 @@ name = "cut_short"
 harness = false
 bench = false
 
-# The runner's counters against lithia's events: `cargo test -p lithia-bench --features counters --test counters`.
-[[test]]
-name = "counters"
-required-features = ["counters"]
-
 [lints]
 workspace = true
 
@@ -71,6 +64,3 @@ outputs = []
 # tokio with every feature, as lithia-compare runs lithia: `enable_all` then starts the I/O driver too, which
 # changes how workers park. The runner requires it, so its figures are compare's; the benchmarks run without.
 tokio-full = ["tokio/full"]
-# The runner's `--counters`: lithia's trace events about rises of support, counted per case, as engines from
-# 1.0.0-rc.3 emit them.
-counters = ["dep:tracing", "dep:tracing-subscriber"]

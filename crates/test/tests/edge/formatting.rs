@@ -86,7 +86,7 @@ async fn a_ghost_that_fails_reads_displays_the_error_without_panicking() {
     lithia::dispose(&count);
     lithia::dispose(&name);
     let disposed: String = DisposedError.to_string();
-    assert_eq!(disposed, "the node was disposed");
+    assert_eq!(disposed, "the node was disposed or has ended");
     assert_eq!(count.to_string(), disposed);
     assert_eq!(name.to_string(), disposed);
     assert_eq!(doubled.to_string(), disposed);

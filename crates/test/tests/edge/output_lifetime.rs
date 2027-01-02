@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use lithia::{DerivedHandle, Metadata, Readable, SourceHandle, State, node};
 use lithia_test::until;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 
 use super::drops::Flags;
 
@@ -288,52 +288,52 @@ async fn what_depends_on_a_scoped_output_stops_with_its_handles() {
     assert_eq!(lithia::testing::live_nodes().await, base, "the last output's handle held the host-node");
 }
 
-/// A scoped output held again, by a handle a body hands out, holds what depends on it as before.
+/// A scoped output that lost its last handle has ended, and a handle a body hands out later brings back neither it nor what
+/// read it (spec §10.1, §10.4).
 #[lithia::test]
-async fn a_scoped_output_that_is_held_again_holds_what_depends_on_it() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let a: SourceHandle<u32> = node!(1);
+async fn a_scoped_output_stays_over_for_a_handle_taken_on_it_later() {
+    let give: SourceHandle<bool> = node!(false);
     let host = node!((x: u32, y: u32) {});
     let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
-    let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
-    let d: DerivedHandle<()> = node!(|x| sees.store(*x.get(), Ordering::SeqCst));
+    let (runs, counts): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    node!(|x| {
+        let _ = x.get();
+        counts.fetch_add(1, Ordering::SeqCst);
+    });
     let slot: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
-    // Its body keeps `d` alive, and hands out `x` once `a` passes 1; scoped, it goes with its handle.
-    let w: DerivedHandle<()> = node!(|a| {
-        if *a.get() > 1 {
+    let _gives: DerivedHandle<()> = node!(|give| {
+        if *give.get() {
             *slot.lock().unwrap() = Some(x.clone());
         }
-        let _ = d.get();
-    })
-    .scoped();
+    });
     lithia::flush().await;
-    drop((d, x)); // nothing holds `x` now, so support lets go of `d`
-    assert_eq!(lithia::testing::live_nodes().await, base + 4);
-    a.set(2); // `x` is held again
+    drop(x);
+    give.set(true);
     lithia::flush().await;
-    drop(w); // what kept `d` alive goes; support holds it again
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
-    let held: SourceHandle<u32> = slot.lock().unwrap().take().expect("handed out by the body");
-    held.set(3);
-    until(|| count(&seen) == 3).await;
-    drop(held);
-    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+    let taken: SourceHandle<u32> = slot.lock().unwrap().take().expect("handed out by the body");
+    taken.set(3);
+    lithia::flush().await;
+    assert_eq!((count(&runs), *taken.get()), (1, 0), "a write to it does nothing");
+    assert!(taken.try_set(4).is_err());
 }
 
-/// A handle that outlives the `move` block it was moved into holds its scoped output from the block's end on.
+/// A scoped output is held through what reads it while its own handle is in a `move` block, and by that handle from the
+/// block's end on.
 #[lithia::test]
 async fn a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output() {
     let base: usize = lithia::testing::live_nodes().await;
     let host = node!((x: u32, y: u32) {});
     let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
+    let held_reader: DerivedHandle<u32> = node!(|x| *x.get());
     let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
     let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(x);
     });
     let back: SourceHandle<u32> = rx.await.unwrap();
     lithia::testing::settled(&block).await;
+    drop(held_reader);
     let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
     let _ = node!(|back| sees.store(*back.get(), Ordering::SeqCst));
     lithia::flush().await;
@@ -344,7 +344,8 @@ async fn a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output() {
     assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
-/// A scoped output nobody holds is disposed by a body that captured it: what it held back, another output supports.
+/// A scoped output that has ended is disposed of by a body that captured it, as its reader is still at work: what it held
+/// back, another output supports.
 #[lithia::test]
 async fn disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reader() {
     let base: usize = lithia::testing::live_nodes().await;
@@ -352,18 +353,27 @@ async fn disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reade
     let host = node!((x: u32, y: u32) {});
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
+    let (gate, stage): (Arc<Semaphore>, Arc<Semaphore>) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let (passes, enters, disposed): (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) =
+        (gate.clone(), stage.clone(), stage.clone());
     let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
-    let d: DerivedHandle<()> = node!(|x, y| sees.store(*y.get(), Ordering::SeqCst));
+    let d: DerivedHandle<()> = node!(async |x, y| {
+        enters.add_permits(1);
+        passes.acquire().await.unwrap().forget();
+        sees.store(*y.get(), Ordering::SeqCst);
+    });
     let w: DerivedHandle<()> = node!(|a| {
         if *a.get() > 1 {
             lithia::dispose(x);
+            disposed.add_permits(1);
         }
     });
-    lithia::flush().await;
-    drop(x);
+    stage.acquire().await.unwrap().forget();
+    drop((x, d));
     a.set(2);
+    stage.acquire().await.unwrap().forget();
+    gate.add_permits(2);
     lithia::flush().await;
-    drop(d);
     assert_eq!(lithia::testing::live_nodes().await, base + 4, "the ghost still holds the reader back");
     y.set(9);
     until(|| count(&seen) == 9).await;

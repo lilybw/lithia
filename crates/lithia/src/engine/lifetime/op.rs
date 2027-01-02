@@ -18,12 +18,6 @@ struct OperationState {
     drop_after_unlock: Vec<NodeRef>,
     /// Nodes no creator holds any more, started again once released references are dropped.
     resumes: Vec<WeakNodeRef>,
-    /// Nodes this thread's crossings marked with a cascade in flight, lifted once its cascades are done.
-    marked: Vec<WeakNodeRef>,
-    /// Rises, and the nodes they walked, since they were last reported.
-    rises: u64,
-    rise_walked: u64,
-    rise_most: u64,
 }
 
 crate::engine::sync::thread_local! {
@@ -34,10 +28,6 @@ crate::engine::sync::thread_local! {
             settles: Vec::new(),
             drop_after_unlock: Vec::new(),
             resumes: Vec::new(),
-            marked: Vec::new(),
-            rises: 0,
-            rise_walked: 0,
-            rise_most: 0,
         })
     };
 }
@@ -91,22 +81,6 @@ pub(crate) fn settle_later(node: NodeRef) -> Option<NodeRef> {
     node
 }
 
-/// Records a node this thread's crossing marked with a cascade in flight, for its operation to lift once
-/// its cascades are done; a thread shutting down leaves it to the walks that pass it (spec §10.1).
-pub(crate) fn note_marked(node: WeakNodeRef) {
-    let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().marked.push(node));
-}
-
-/// Counts a rise and the nodes its walk visited, for the trace event that reports them.
-pub(crate) fn count_rise(walked: usize) {
-    let _ = OP.try_with(|op: &RefCell<OperationState>| {
-        let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
-        op.rises += 1;
-        op.rise_walked += walked as u64;
-        op.rise_most = op.rise_most.max(walked as u64);
-    });
-}
-
 /// Holds `keep` until the operation under way ends, so it is never dropped under a caller's lock;
 /// returns it when no operation is under way.
 pub(crate) fn keep_to_end(keep: Vec<NodeRef>) -> Option<Vec<NodeRef>> {
@@ -128,7 +102,6 @@ enum NextLoopStep {
     Drop(Vec<NodeRef>),
     Settle(Vec<NodeRef>),
     Resume(Vec<WeakNodeRef>),
-    Lift(Vec<WeakNodeRef>),
 }
 
 /// Settles and resumes until nothing is left; references are dropped outside any lock.
@@ -151,8 +124,6 @@ fn run() {
                     Some(NextLoopStep::Settle(std::mem::take(&mut op.settles)))
                 } else if !op.resumes.is_empty() {
                     Some(NextLoopStep::Resume(std::mem::take(&mut op.resumes)))
-                } else if !op.marked.is_empty() {
-                    Some(NextLoopStep::Lift(std::mem::take(&mut op.marked)))
                 } else {
                     None
                 }
@@ -176,17 +147,7 @@ fn run() {
                     }
                 }
             }
-            Some(NextLoopStep::Lift(marked)) => crate::engine::lifetime::support::marks::lift_marks(marked),
         }
-    }
-    let (rises, rise_walked, rise_most): (u64, u64, u64) = OP
-        .try_with(|op: &RefCell<OperationState>| {
-            let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
-            (std::mem::take(&mut op.rises), std::mem::take(&mut op.rise_walked), std::mem::take(&mut op.rise_most))
-        })
-        .unwrap_or_default();
-    if rises > 0 {
-        crate::engine::diag::rises(rises, rise_walked, rise_most);
     }
 }
 
@@ -194,14 +155,17 @@ fn run() {
 /// it now (spec §7.2, Creator order).
 pub(crate) fn defer_resume(node: &NodeRef) {
     let weak: WeakNodeRef = std::sync::Arc::downgrade(node);
-    let queued: bool = OP
+    let now: Option<bool> = OP
         .try_with(|op: &RefCell<OperationState>| {
             let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
             op.resumes.push(weak);
             op.depth == 0 && !op.running
         })
-        .unwrap_or(false);
-    if queued {
-        run();
+        .ok();
+    match now {
+        Some(true) => run(),
+        Some(false) => {}
+        // The thread is shutting down, and the caller has settled the node.
+        None => crate::engine::protocol::after_unlock::resume(node),
     }
 }

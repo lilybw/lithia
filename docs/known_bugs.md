@@ -65,6 +65,10 @@ None.
 - A cut writer's rerun and a host-node's outputs: design spec §14.
 - A body that is held and reflows a node to be culled, whose work hangs, again and again gives that node ten more seconds
   each time (spec §10.1).
+- Three threads can wait for each other for good at one async source, `let v = node!(async { … })`: one clones or drops a
+  handle on it inside `v.with(|value| …)`, another starts a run of it, and an item of it lands. The handle waits only
+  where it may decide whether the node goes on, such as the last one. Take the value out first, `let value = v.get();`, and
+  clone or drop the handle after (`docs/design/locks.md`).
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
@@ -117,15 +121,14 @@ None.
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
   `drain_end`'s `releasing` flag, which differ only while another thread's run ends;
   `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
-  whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
-  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
-  fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
-  by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
-  of `op.rs` and `rise.rs` below are as the rc.3 reviews left them.
-- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 13 generated faults. `release_parents`
+  whose chain frees without recursion at any depth a test builds; `AfterUnlock::resume`, `keep_lineage` above,
+  `publish` below, and the `open` of the fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
+  by the lookup that found the first and again as the second joined its creator; it is reported once now. The group
+  of `op.rs` below is as the rc.3 review left it.
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 12 generated faults. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
-  `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
+  `keep_to_end` (6: a support's reference dropped at once
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.

@@ -357,11 +357,11 @@ impl Write<'_> {
         }
     }
 
-    /// Whether it still lands: neither superseded nor by a dropped load, nor for an output that was disposed (spec §3.6,
-    /// §10.5).
+    /// Whether it still lands: neither superseded nor by a dropped load, nor for an output that is over (spec §3.6,
+    /// §10.1, §10.5).
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
         let visible: &VisibleState = node.visible_state_of(self.output);
-        !visible.is_ghost()
+        !node.is_over(self.output)
             && match self.by {
                 WrittenBy::Run(run) => node.is_current(run),
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),

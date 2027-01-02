@@ -628,10 +628,10 @@ mod tests {
             // A write through each domain is read back through the record, and leaves its neighbours alone.
             erased.visible_state().phase.store(5, Ordering::SeqCst);
             erased.scheduling().current_run.store(crate::engine::graph::ids::RunId::FIRST, Ordering::SeqCst);
-            erased.lifetime().captured.store(7, Ordering::SeqCst);
+            erased.lifetime().loads_landing.store(7, Ordering::SeqCst);
             assert_eq!(node.value().load().as_deref(), Some(&value));
             assert_eq!(node.as_node().visible_state().phase.load(Ordering::SeqCst), 5);
-            assert_eq!(node.as_node().lifetime().captured.load(Ordering::SeqCst), 7);
+            assert_eq!(node.as_node().lifetime().loads_landing.load(Ordering::SeqCst), 7);
             assert_eq!(erased.identity().id, id);
             assert!(erased.scheduling().lock().run_state().is_some() == erased.has_body());
             erased.visible_state().phase.store(0, Ordering::SeqCst);

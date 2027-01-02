@@ -202,16 +202,16 @@ impl<T: Readable + ?Sized> Metadata for T {
 pub trait Writable: sealed::Sealed + Send + Sync {
     /// The node's value type.
     type Value: NodeValue;
-    /// Replaces the value; every read sees it immediately. Panics on a ghost.
+    /// Replaces the value; every read sees it immediately. Panics on a ghost; does nothing on a node that has ended.
     fn set(&self, value: Self::Value);
-    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    /// Like `set`, but hands the value back in `Err(SetError(value))` on a ghost or a node that has ended.
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
-    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio runtime.
-    /// `fn refresh(user: &impl Writable<Value = User>) { user.load(fetch_user(7)); }`
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
+    /// runtime; does nothing on an ended node. `fn refresh(u: &impl Writable<Value = User>) { u.load(fetch_user(7)); }`
     fn load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>)
     where
         Self: Sized;
-    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+    /// Like `load`, but drops the future and returns `Err(DisposedError)` on a ghost or a node that has ended.
     fn try_load(
         &self,
         future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>,
@@ -553,7 +553,7 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
 #[track_caller]
 pub(crate) fn set_at<K: NodeValue>(place: &ValueLocation<K>, value: K) {
     if place.write(false, move |_: &K| value).is_err() {
-        place.ghost_write_panic();
+        place.panic_if_ghost();
     }
 }
 
@@ -574,7 +574,7 @@ pub(crate) fn load_at<K: NodeValue>(
     future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
 ) {
     if try_load_at(place, future).is_err() {
-        place.ghost_write_panic();
+        place.panic_if_ghost();
     }
 }
 
@@ -613,26 +613,26 @@ macro_rules! writable {
         }
 
         impl<K: NodeValue> $ty<K> {
-            /// Replaces the value; every read sees it immediately. Panics on a ghost.
+            /// Replaces the value; every read sees it immediately. Panics on a ghost; does nothing on an ended node.
             #[track_caller]
             pub fn set(&self, value: K) {
                 set_at(self.place(), value)
             }
 
-            /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+            /// Like `set`, but hands the value back in `Err(SetError(value))` on a ghost or an ended node.
             #[track_caller]
             pub fn try_set(&self, value: K) -> Result<(), SetError<K>> {
                 try_set_at(self.place(), value)
             }
 
-            /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
-            /// runtime. `user.load(fetch_user(7));`
+            /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a
+            /// tokio runtime; does nothing on a node that has ended. `user.load(fetch_user(7));`
             #[track_caller]
             pub fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
                 load_at(self.place(), future)
             }
 
-            /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+            /// Like `load`, but drops the future and returns `Err(DisposedError)` on a ghost or a node that has ended.
             /// `if user.try_load(fetch_user(7)).is_err() { return; }`
             #[track_caller]
             pub fn try_load(
@@ -649,21 +649,21 @@ writable!(SourceHandle);
 writable!(Setter);
 
 impl<K: NodeValue> SourceHandle<K> {
-    /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
+    /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost; does nothing on an ended node.
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&K) -> K) {
         if self.try_update(f).is_err() {
-            self.place().ghost_write_panic();
+            self.place().panic_if_ghost();
         }
     }
 
-    /// Like `update`, but returns `Err(DisposedError)` instead of panicking.
+    /// Like `update`, but returns `Err(DisposedError)` on a ghost or a node that has ended.
     #[track_caller]
     pub fn try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.place().write(true, f)
     }
 
-    /// Mutates a copy of the value in place and publishes it; requires `K: Clone` only here.
+    /// Mutates a copy of the value in place and publishes it, as `update` does; requires `K: Clone` only here.
     /// `history.modify(|v: &mut Vec<u32>| v.push(1));`
     #[track_caller]
     pub fn modify(&self, f: impl FnOnce(&mut K))
@@ -671,11 +671,11 @@ impl<K: NodeValue> SourceHandle<K> {
         K: Clone,
     {
         if self.try_modify(f).is_err() {
-            self.place().ghost_write_panic();
+            self.place().panic_if_ghost();
         }
     }
 
-    /// Like `modify`, but returns `Err(DisposedError)` instead of panicking.
+    /// Like `modify`, but returns `Err(DisposedError)` on a ghost or a node that has ended.
     #[track_caller]
     pub fn try_modify(&self, f: impl FnOnce(&mut K)) -> Result<(), DisposedError>
     where
@@ -701,8 +701,8 @@ impl<K: NodeValue> SourceHandle<K> {
         Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 
-    /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]).
-    /// Marks the node for every holder, for good. `let input: SourceHandle<Req> = node!(req).scoped();`
+    /// Lets this node live by its handles alone, and those of nodes that read it; what hangs off it stops with it
+    /// ([spec §10.2]). Marks the node for every holder, for good. `let input: SourceHandle<Req> = node!(req).scoped();`
     ///
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
@@ -719,8 +719,8 @@ impl<K: NodeValue> DerivedHandle<K> {
         Accessor::outside(self.place())
     }
 
-    /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]). Marks the node for
-    /// every holder, for good. `let price: DerivedHandle<f64> = node!(|input| calc(&input.get())).scoped();`
+    /// Lets this node live by its handles alone, and those of nodes that read it ([spec §10.2]), for every holder
+    /// and for good. `let price: DerivedHandle<f64> = node!(|input| calc(&input.get())).scoped();`
     ///
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]

@@ -37,16 +37,16 @@ TLC found and how to run it. Each rule its tables record is kept as an FI test i
 `.github/scripts/tla_fault_injection.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 157, 83 of scheduling, one of an async source's block, 38 of outputs and the values handed over to be
-  awaited, and 35 of lifetimes, 22 of them (`MCLast*`) of a node's last emission, each
-  with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (154 rows) checks the
-  small models whole and every larger one to a depth bound; the 100 models of the ci tier hold 16.1 million states in
+- Models: 158, 83 of scheduling, one of an async source's block, 38 of outputs and the values handed over to be
+  awaited, and 36 of lifetimes, 22 of them (`MCLast*`) of a node's last emission, each
+  with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (155 rows) checks the
+  small models whole and every larger one to a depth bound; the 103 models of the ci tier hold 16.0 million states in
   all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- FI tests: 234 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
-  catches, with the reason in `tla_fault_injection.py`; 128 of the 157 models have at least one.
+- FI tests: 228 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
+  catches, with the reason in `tla_fault_injection.py`; 126 of the 158 models have at least one.
   `tla_fault_injection.py --tier quick` counts those the quick tier catches.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
@@ -63,7 +63,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 198, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 188, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -72,15 +72,13 @@ scope's live count.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it. A model that takes hours at 4 with the fast path off stays at 3 there
   (`check_slow_path_up_to`).
-- Determinism: rises walk in an order the graph fixes, and tokens that close together close in propagation
-  window order. Models running side by side in one process therefore explore the same interleavings.
+- Determinism: tokens that close together close in propagation window order. Models running side by side in one
+  process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
   Flicker suppression's handshake, a phase change against a stabilization's busy mark (spec §7.6), rests
   on the total order of its `SeqCst` accesses alone; `sync::seq_cst_handshake` stands for that order with
   a fence under loom only, so the models check the protocol without a fence on its fast path.
-- Reference counts: loom does not see `Arc` counts, so a model that needs an order only they decide, such as
-  the absorbed rise's, holds a thread there with a value whose `Drop` waits for a flag.
 - Wakers: a pending task is parked until its waker moves it back to the queue. A thread waiting for a
   scope fails the model when every task stays parked while nothing else is under way, which is what a
   lost wakeup looks like.
@@ -99,8 +97,8 @@ scope's live count.
 
 A fault-injection (FI) test injects one known error into the code and names a test that must then fail: the
 FI test is caught if that test fails, and missed if it still passes. `.github/scripts/fault_injection.py`
-keeps each as code (an id, what it breaks, the text it replaces and the test), 217 of them for the engine,
-and `tla_fault_injection.py` keeps 234 for the TLA+ specs, each caught by a model (above).
+keeps each as code (an id, what it breaks, the text it replaces and the test), 215 of them for the engine,
+and `tla_fault_injection.py` keeps 228 for the TLA+ specs, each caught by a model (above).
 
 - Scope: the core of the engine only, `crates/lithia/src/engine` and the TLA+ specs of scheduling and
   lifetimes. There is no natural limit to the number of FI tests, so they are kept to what stays manageable;
@@ -159,8 +157,7 @@ no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 
 
 ## Coverage
 
-`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
-lithia-bench/counters`, compile-fail cases included) under
+`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace`, compile-fail cases included) under
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
 coverage of lithia's own crates, `lithia-core`, `lithia-macro`, `lithia-parsing` and `lithia-ecosystem`.
 The validation cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run

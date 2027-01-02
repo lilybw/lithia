@@ -6,14 +6,14 @@
 #![allow(clippy::type_complexity, clippy::get_first)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, Readable, Setter, SourceHandle, node};
 use tokio::sync::oneshot;
 use tracing::Level;
 
-use lithia_test::{Captured, events, until};
+use lithia_test::{events, until};
 
 /// Whether a warning containing `text` and naming `line` of this file arrives within `limit`.
 async fn warned(text: &str, line: u32, limit: Duration) -> bool {
@@ -287,24 +287,23 @@ async fn a_handle_moved_out_of_an_async_move_block_counts_once_the_block_ends() 
 }
 
 #[lithia::test]
-async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
+async fn a_handle_moved_out_of_a_finished_move_block_anchors_its_node() {
     let seen: SourceHandle<u32> = node!(0);
     let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
-    // Scoped: only its own handles support it, not the block that writes it.
-    let t: SourceHandle<u32> = node!(3).scoped();
+    let t: SourceHandle<u32> = node!(3);
     let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(t);
     });
     let back: SourceHandle<u32> = rx.await.unwrap();
     lithia::testing::settled(&block).await;
     node!(|back| seen.set(*back.get()));
+    // Without the block that may write it, `back` alone holds the node, and the clone's end leaves it that.
+    drop(block);
     lithia::flush().await;
-    // `t` falls if its anchor count crosses zero; `back` keeps it above.
     drop(back.clone());
     back.set(5);
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
-    drop(block);
 }
 
 // One thread, so the block's run task cannot end the lease before disposal does.
@@ -351,40 +350,6 @@ async fn a_handle_moved_out_of_a_move_block_a_write_replaced_counts_before_its_r
     moved.set(5);
     lithia::flush().await;
     assert_eq!(*seen.get(), 5);
-}
-
-#[lithia::test]
-async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
-    let go: SourceHandle<u32> = node!(0);
-    let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
-    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let base: usize = lithia::testing::live_nodes().await;
-    let p: SourceHandle<u32> = node!(1);
-    let d: DerivedHandle<u32> = node!(|p| *p.get());
-    let e: DerivedHandle<()> = node!(|d| {
-        let _ = d.get();
-        runs.fetch_add(1, Ordering::SeqCst);
-    });
-    // `w` keeps `d` and `e` alive through what its body reads, and can hand out `d` again;
-    // scoped, it goes with its handle.
-    let w: DerivedHandle<()> = node!(|go| {
-        if *go.get() > 0 {
-            *slot.lock().unwrap() = Some(d.accessor());
-        }
-        let _ = e.get();
-    })
-    .scoped();
-    lithia::flush().await;
-    drop((e, d, p)); // nothing anchors `p` or `d` now: support lets go of `d` and `e`
-    assert_eq!(lithia::testing::live_nodes().await, base + 4);
-    go.set(1); // `d` is an anchor again
-    lithia::flush().await;
-    drop(w); // what kept `d` and `e` alive goes; support holds them again
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
-    let reader: lithia::Accessor<u32> = slot.lock().unwrap().take().unwrap();
-    assert_eq!((*reader.get(), runs.load(Ordering::SeqCst)), (1, 1));
-    drop(reader);
-    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 #[lithia::test]
@@ -505,102 +470,6 @@ async fn a_write_cycle_a_rerun_replaces_ends_unless_something_outside_reads_it()
     }
 }
 
-/// Clones the handle in its slot as it drops.
-#[derive(Default)]
-struct ClonesAsItDrops(Arc<OnceLock<DerivedHandle<u32>>>);
-
-impl Drop for ClonesAsItDrops {
-    fn drop(&mut self) {
-        drop(self.0.get().cloned());
-    }
-}
-
-/// Disposes of the node in its slot as a rise is reported, before what the rise frees drops.
-struct DisposesInARise(Arc<Mutex<Option<DerivedHandle<Arc<ClonesAsItDrops>>>>>);
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for DisposesInARise {
-    fn on_event(&self, _event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
-        if let Some(node) = self.0.lock().unwrap().take() {
-            lithia::dispose(&node);
-        }
-    }
-}
-
-async fn free_a_value_in_a_rise_that_clones_the_rising_handle(output: bool) {
-    use tracing_subscriber::layer::SubscriberExt;
-    let s: SourceHandle<u32> = node!(1);
-    let (x, _host_node): (DerivedHandle<u32>, Option<DerivedHandle<u32>>) = if output {
-        let host = node!(|s| (x: u32, y: u32) { emit { x: *s.get(), y: 0 } });
-        (host.x.clone().scoped(), Some(host.y.clone()))
-    } else {
-        (node!(|s| *s.get()).scoped(), None)
-    };
-    // A handle an async block holds, and lends, anchors nothing: its clone does.
-    let lent: Arc<OnceLock<DerivedHandle<u32>>> = Arc::new(OnceLock::new());
-    let (slot, held): (Arc<OnceLock<DerivedHandle<u32>>>, DerivedHandle<u32>) = (lent.clone(), x.clone());
-    let _lender: SourceHandle<u32> = node!(async move {
-        let _ = slot.set(held);
-        std::future::pending::<u32>().await
-    });
-    until(|| lent.get().is_some()).await;
-    let clones: Arc<OnceLock<DerivedHandle<u32>>> = lent.clone();
-    let freed: DerivedHandle<Arc<ClonesAsItDrops>> = node!(|s| {
-        let _ = s.get();
-        Arc::new(ClonesAsItDrops(clones.clone()))
-    });
-    lithia::flush().await;
-    drop(x);
-    let layer: DisposesInARise = DisposesInARise(Arc::new(Mutex::new(Some(freed))));
-    let _default: tracing::subscriber::DefaultGuard =
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
-    let _raised: Option<DerivedHandle<u32>> = lent.get().cloned();
-}
-
-#[test]
-fn a_value_a_rise_frees_may_clone_the_handle_that_rises_as_it_drops() {
-    for output in [false, true] {
-        let (done, ended): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
-        // A rise that waits for itself keeps its thread: the test then fails and leaves that thread behind.
-        std::thread::spawn(move || {
-            let runtime: tokio::runtime::Runtime =
-                tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-            runtime.block_on(free_a_value_in_a_rise_that_clones_the_rising_handle(output));
-            let _ = done.send(());
-        });
-        assert!(ended.recv_timeout(Duration::from_secs(20)).is_ok(), "the rise doesn't end, output: {output}");
-    }
-}
-
-#[lithia::test]
-async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let a: SourceHandle<u32> = node!(1);
-    let s: DerivedHandle<u32> = node!(|a| *a.get()).scoped();
-    let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let d: DerivedHandle<()> = node!(|s| seen.store(*s.get(), Ordering::SeqCst));
-    let slot: Arc<Mutex<Option<DerivedHandle<u32>>>> = Arc::new(Mutex::new(None));
-    // Its body keeps `d` alive, and hands out `s` once `a` passes 1; scoped, it goes with its handle.
-    let w: DerivedHandle<()> = node!(|a| {
-        if *a.get() > 1 {
-            *slot.lock().unwrap() = Some(s.clone());
-        }
-        let _ = d.get();
-    })
-    .scoped();
-    lithia::flush().await;
-    drop((d, s)); // `s` has no handle now, so support lets go of `d`
-    assert_eq!(lithia::testing::live_nodes().await, base + 4);
-    a.set(2); // `s` is an anchor again
-    lithia::flush().await;
-    drop(w); // what kept `d` alive goes; support holds it again
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
-    a.set(3);
-    lithia::flush().await;
-    assert_eq!(seen.load(Ordering::SeqCst), 3);
-    slot.lock().unwrap().take();
-    assert_eq!(lithia::testing::live_nodes().await, base + 1);
-}
-
 #[lithia::test]
 async fn scoped_on_a_node_support_let_go_of() {
     let base: usize = lithia::testing::live_nodes().await;
@@ -639,44 +508,6 @@ async fn a_let_go_inside_an_update_closure() {
     });
     lithia::flush().await;
     assert_eq!((*x.get(), lithia::testing::live_nodes().await), (1, base + 1)); // only `watch_x` lives, on `x`
-}
-
-#[lithia::test]
-async fn a_temporary_anchor_on_a_supported_node_walks_little() {
-    let _ = events();
-    let s: SourceHandle<u32> = node!(0);
-    let trigger: SourceHandle<u32> = node!(0);
-    let hub: DerivedHandle<u32> = node!(|s| *s.get());
-    let children: usize = if cfg!(miri) { 2_000 } else { 20_000 }; // 20 000 take Miri hours
-    for _ in 0..children {
-        node!(|hub| {
-            let _ = hub.get();
-        });
-    }
-    fn helper(n: &lithia::Accessor<u32>) -> u32 {
-        *n.get()
-    }
-    node!(|trigger| {
-        let _ = trigger.get();
-        helper(&hub.accessor()) // a temporary anchor on a supported node
-    });
-    drop(hub);
-    lithia::flush().await;
-    let before: usize = events().lock().unwrap().len();
-    for value in 1..=50u32 {
-        trigger.set(value);
-        lithia::flush().await;
-    }
-    let walked: usize = events().lock().unwrap()[before..]
-        .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: rises"))
-        .map(|event: &Captured| {
-            let at: usize = event.text.find("walked=").unwrap() + "walked=".len();
-            event.text[at..].split(' ').next().unwrap().parse::<usize>().unwrap()
-        })
-        .sum();
-    // Walking the hub's downstream would take `children` nodes per rise; other tests' rises add a few.
-    assert!(walked < children, "rises walked {walked} nodes");
 }
 
 /// The node that `lithia::spawn_blocking` makes once the run that began it is gone runs, and stays while its parent does.
@@ -970,8 +801,8 @@ async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
     assert_eq!(*seen.get(), 5);
 }
 
-/// A scoped writer with no outside handle supports nothing, so the watcher of what it writes lives only
-/// while something else can change it, though a body keeps the writer itself in memory (spec §10.2).
+/// A scoped writer with no outside handle has ended: the watcher of what it writes lives only while something else can change
+/// it, and what its body held goes, though another body keeps the writer itself in memory (spec §10.2).
 #[lithia::test]
 async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
     let input: SourceHandle<u32> = node!(0);
@@ -989,6 +820,6 @@ async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
     });
     lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, base + 4);
-    drop((target, written, writer)); // the writer is scoped with no handle: support stops at it
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
+    drop((target, written, writer));
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
 }

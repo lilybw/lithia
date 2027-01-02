@@ -369,6 +369,38 @@ async fn a_chain_a_body_made_frees_without_recursion() {
     assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
 }
 
+/// A chain below a node that is over turns constant link by link, which never recurses: below a scoped source whose last
+/// handle goes, and below one disposed of (spec §10.2, §10.5).
+#[lithia::test]
+async fn a_chain_turns_constant_without_recursion() {
+    const LENGTH: usize = if cfg!(miri) { 100 } else { 1_000 };
+    for disposed in [false, true] {
+        let before: usize = lithia::testing::live_nodes().await;
+        let first: SourceHandle<u64> = if disposed { node!(1) } else { node!(1).scoped() };
+        let mut last: DerivedHandle<u64> = node!(|first| *first.get());
+        for _ in 0..LENGTH {
+            let previous: DerivedHandle<u64> = last;
+            last = node!(|previous| *previous.get() + 1);
+        }
+        lithia::flush().await;
+        let runtime: tokio::runtime::Handle = tokio::runtime::Handle::current();
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
+                if disposed {
+                    lithia::dispose(&first);
+                }
+                drop((first, last));
+            })
+            .expect("a thread")
+            .join()
+            .expect("the chain is let go of without overflowing the stack");
+        lithia::flush().await;
+        assert_eq!(lithia::testing::live_nodes().await, before, "disposed of: {disposed}");
+    }
+}
+
 /// A value a node's body captures drops on the node's runtime when the node is freed from another (spec §10.3).
 #[test]
 fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {

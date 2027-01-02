@@ -136,7 +136,7 @@ fn a_change_visits_only_the_edges_to_the_sub_nodes_it_changed() {
     assert!(subscribers.remove(d) && ids(&subscribers).contains(&d), "marked, not yet dropped");
     // Visiting prunes a freed child's edges; an edge to an unchanged sub-node is not visited, so it stays;
     // a removed one goes in the same walk.
-    assert!(subscribers.reading(&SubNodesChanged::one(first)).is_empty());
+    assert!(subscribers.reading(|sub_node: SubNode| sub_node == first).is_empty());
     assert_eq!(ids(&subscribers), vec![b, c]);
     assert!(!subscribers.is_empty());
     assert!(subscribers.live().is_empty() && subscribers.is_empty());
@@ -152,7 +152,7 @@ fn a_child_reading_several_sub_nodes_has_an_edge_to_each_and_is_one_child() {
     for sub_node in [SubNode::part_at(2), SubNode::STATE, SubNode::part_at(0)] {
         subscribers.insert(id, sub_node, Arc::downgrade(&strong));
     }
-    let every: Readers = subscribers.reading(&SubNodesChanged::Every);
+    let every: Readers = subscribers.reading(|_: SubNode| true);
     let reached: Vec<SubNode> = every.iter().map(|(_, sub_node): &(NodeRef, SubNode)| *sub_node).collect();
     assert_eq!(reached, vec![SubNode::STATE, SubNode::part_at(0), SubNode::part_at(2)], "in sub-node order");
     assert_eq!(subscribers.live().len(), 1, "one child");
@@ -195,7 +195,7 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
         );
     }
     // A third read the value, 22 of 64: exactly that many, never a doubled guess of 32.
-    let readers: Readers = subscribers.reading(&SubNodesChanged::one(SubNode::NODE));
+    let readers: Readers = subscribers.reading(|sub_node: SubNode| sub_node == SubNode::NODE);
     assert_eq!((readers.len(), readers.capacity()), (22, 22));
 }
 
@@ -391,6 +391,24 @@ fn the_readers_of_a_change_are_the_edges_to_a_sub_node_it_changed() {
     assert_eq!(children.iter().map(|child: &NodeRef| child.identity().id).collect::<Vec<NodeId>>(), ids);
 }
 
+/// A reader left out takes no reference: the last one to its node, dropped there, would free it under the lock that freeing
+/// it takes.
+#[test]
+fn a_reader_that_is_not_asked_for_is_not_upgraded() {
+    let node: crate::api::handle::SourceHandle<u32> = source();
+    let reader: NodeRef = node.node.erased();
+    let mut sched: Box<SchedulingState> = new_sched();
+    sched.subscribers.insert(reader.identity().id, SubNode::NODE, Arc::downgrade(&reader));
+    let references: usize = Arc::strong_count(&reader);
+    let asked: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    let readers: Vec<NodeRef> = sched.readers_where(|_: SubNode| {
+        asked.set(true);
+        assert_eq!(Arc::strong_count(&reader), references, "upgraded before it is asked for");
+        false
+    });
+    assert!(asked.get() && readers.is_empty());
+}
+
 #[test]
 fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let scope: Arc<Scope> = Scope::new();
@@ -440,7 +458,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
 }
 
 #[test]
-fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load() {
+fn a_node_is_at_work_while_a_run_is_under_way_or_queued_or_it_awaits_a_load() {
     let scope: Arc<Scope> = Scope::new();
     let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let node: NodeRef = source().node.erased();
@@ -459,7 +477,6 @@ fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load
     assert!(at_work(&|s: &mut SchedulingState| {
         s.body_run_state().entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()));
     }));
-    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().owes_a_run = true));
     assert!(at_work(&|s: &mut SchedulingState| s.queued = true));
     assert!(at_work(&|s: &mut SchedulingState| s.creation_undelivered = true));
     let idle = |_: &mut SchedulingState| {};

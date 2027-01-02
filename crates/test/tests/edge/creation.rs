@@ -72,3 +72,45 @@ async fn a_refreshed_async_node_stops_its_old_block() {
     .await;
     assert!(stopped_in_time.is_ok(), "the block the first run started kept running: {:?}", stopped.lock().unwrap());
 }
+
+/// Writes to the source it holds as its thread ends.
+struct WritesAtThreadEnd(std::cell::RefCell<Option<SourceHandle<u32>>>);
+
+impl Drop for WritesAtThreadEnd {
+    fn drop(&mut self) {
+        self.0.take().unwrap().set(5);
+    }
+}
+
+thread_local! {
+    static WRITER: WritesAtThreadEnd = const { WritesAtThreadEnd(std::cell::RefCell::new(None)) };
+}
+
+/// A write that stops a block lets what the block made run on, also from a thread whose own state of lithia is gone
+/// (spec §7.2, Creator order).
+#[lithia::test]
+async fn a_node_whose_maker_a_thread_writes_to_as_it_ends_goes_on() {
+    let tick: SourceHandle<u32> = node!(1);
+    let made: std::sync::Arc<std::sync::Mutex<Option<DerivedHandle<u32>>>> = Default::default();
+    let maker: SourceHandle<u32> = {
+        let (tick, made) = (tick.clone(), made.clone());
+        node!(async move {
+            let child: DerivedHandle<u32> = node!(|tick| *tick.get() * 10);
+            *made.lock().unwrap() = Some(child);
+            std::future::pending::<u32>().await
+        })
+    };
+    lithia_test::until(|| made.lock().unwrap().is_some()).await;
+    let child: DerivedHandle<u32> = made.lock().unwrap().take().unwrap();
+    let written: SourceHandle<u32> = maker.clone();
+    let ending = std::thread::spawn(move || {
+        // Before the thread's first use of lithia, so that it goes after what lithia keeps there.
+        WRITER.with(|writer: &WritesAtThreadEnd| *writer.0.borrow_mut() = Some(written));
+        drop(node!(0u32));
+    });
+    ending.join().unwrap();
+    lithia_test::until(|| *maker.node.state().get() == lithia::State::Ready).await;
+    tick.set(7);
+    lithia_test::until(|| *child.get() == 70).await;
+    assert_eq!(*maker.get(), 5);
+}

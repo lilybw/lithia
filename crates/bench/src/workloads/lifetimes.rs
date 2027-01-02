@@ -50,7 +50,7 @@ pub fn sources(count: u64) -> Vec<SourceHandle<u64>> {
 }
 
 /// The mean time, per body, of `drops` last-handle drops on a node support still holds, from `bodies`
-/// bodies at once: `helper(&x.accessor())`, a rise that visits `x` alone and a fall that settles nothing.
+/// bodies at once: `helper(&x.accessor())`, a count up and down that changes nothing.
 pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
     let total: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let mut triggers: Vec<SourceHandle<u64>> = Vec::new();
@@ -64,7 +64,7 @@ pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
             if *trigger.get() > 0 {
                 let start: Instant = Instant::now();
                 for _ in 0..*drops {
-                    drop(m.accessor()); // anchors `m` and lets go: a rise and a fall that change nothing
+                    drop(m.accessor()); // anchors `m` and lets go, which changes nothing
                 }
                 total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
             }

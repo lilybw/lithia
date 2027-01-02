@@ -421,6 +421,7 @@ fn a_run_that_ends_leaves_the_own_value_a_loads_code_hands_over_meanwhile() {
             let host = node!(async |n| (a: u32) {
                 let n: u32 = *n.get();
                 emit { a: async move {
+                    SuspendOnce(false).await;
                     emit { node: later(7) };
                     n
                 } };
@@ -428,7 +429,7 @@ fn a_run_that_ends_leaves_the_own_value_a_loads_code_hands_over_meanwhile() {
             }, { init: 0 });
             (n, host)
         });
-        assert!(model::run_one(), "the body's first poll");
+        assert!(model::run_one(), "the body's first poll, which takes the load's first step");
         let other: loom::thread::JoinHandle<()> = worker(1);
         let _: bool = model::run_one();
         other.join().unwrap();

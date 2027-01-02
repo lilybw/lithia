@@ -239,7 +239,7 @@ async fn a_rejected_write_hands_its_value_back() {
     let order: Vec<String> = vec!["first".to_string()];
     let Err(SetError(back)) = n.try_set(order) else { panic!("a write to a ghost is rejected") };
     assert_eq!(back, ["first"]);
-    assert_eq!(SetError(1u8).to_string(), "the node was disposed, so the value was not written");
+    assert_eq!(SetError(1u8).to_string(), "the node was disposed or has ended, so the value was not written");
 }
 
 #[lithia::test]
@@ -247,7 +247,7 @@ async fn try_operations_report_ghosts() {
     let n: SourceHandle<u32> = node!(1);
     lithia::dispose(&n);
     assert_eq!(n.try_get(), Err(DisposedError));
-    assert_eq!(n.try_get().unwrap_err().to_string(), "the node was disposed");
+    assert_eq!(n.try_get().unwrap_err().to_string(), "the node was disposed or has ended");
     assert_eq!(n.try_set(2), Err(SetError(2)));
     assert_eq!(DisposedError::from(SetError(2)), DisposedError); // `?` turns a rejected write into `DisposedError`
     assert_eq!(n.try_update(|v: &u32| v + 1), Err(DisposedError));

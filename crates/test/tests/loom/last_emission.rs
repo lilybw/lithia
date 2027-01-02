@@ -289,6 +289,45 @@ fn a_second_reader_that_comes_before_the_last_emission_holds_a_node_that_runs() 
     });
 }
 
+/// A handle comes as the last one goes on a node at work: it goes on past its next emission.
+#[test]
+fn a_handle_that_comes_as_the_last_goes_lets_a_node_at_work_emit_again() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (first, second): (Gate, Gate) = Default::default();
+        let (first_passes, second_passes): (Gate, Gate) = (first.clone(), second.clone());
+        let emitted: Notes = Notes::default();
+        let notes: Notes = emitted.clone();
+        let (config, price): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let config: SourceHandle<u32> = node!(1);
+            let price: DerivedHandle<u32> = node!(async |config| {
+                let from: u32 = *config.get();
+                first_passes.passed().await;
+                emit { node: from };
+                second_passes.passed().await;
+                notes.lock().unwrap().push(from + 1);
+                from + 1
+            });
+            (config, price)
+        });
+        drop(config);
+        scope.flush();
+        // Holds nothing until it is cloned.
+        let state: StateReader = price.node.state();
+        let goes: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(price));
+        let kept: StateReader = state.clone();
+        goes.join().unwrap();
+        first.open();
+        scope.flush();
+        second.open();
+        scope.flush();
+        assert_eq!(all(&emitted), [2]);
+        drop((kept, state));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// The time for a last emission is over as the node emits: its reader sees the value or its default, and both are culled.
 #[test]
 fn the_end_of_its_time_beside_the_last_emission_ends_the_node_once() {

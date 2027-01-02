@@ -163,8 +163,6 @@ dependencies = [
  "mimalloc",
  "serde_json",
  "tokio",
- "tracing",
- "tracing-subscriber",
  "windows-sys",
 ]
 

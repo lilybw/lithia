@@ -20,6 +20,7 @@ use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::lifetime::constant::changes_no_more;
 use crate::engine::lifetime::last_item;
+use crate::engine::lifetime::support::look;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
 use crate::testing::progress;
@@ -165,39 +166,31 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
     }
     last_item::take_along(&mut guard, &disposed);
     drop(guard);
+    look::wait_for_one_through(parents);
     progress::bump();
 }
 
-/// How a created node stands with its creator when a run of its would start.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Standing {
-    /// No creator holds it: it was made outside a run, or let go of.
-    Free,
-    /// Its creator has decided it.
-    Kept,
-    /// Its creator may still replace or keep it: it waits, registered with the creator.
-    Gated,
-}
-
-/// How `node` stands with `creator`; a wait is registered when gated. Locks the creator inside the
-/// node's lock: creators have smaller ids, as parents do in `link`. A release landing afterwards resumes it.
-pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
-    let Some(creator) = creator else {
-        return Standing::Free;
+/// Whether `node` waits for `creator` to replace or keep it, or to be settled once let go of (spec §7.2, Creator order).
+/// Locks the creator inside the node's lock: creators have smaller ids, as parents do in `link`.
+pub(super) fn is_gated(node: &NodeRef, creator: Option<&NodeRef>) -> bool {
+    if node.visible_state().is_ghost() {
+        return false;
+    }
+    let guard: Option<SchedulingLockGuard<'_>> = creator.map(|creator: &NodeRef| creator.scheduling().lock());
+    let Some(mut guard) = guard.filter(|_: &SchedulingLockGuard<'_>| node.lifetime().is_held()) else {
+        // Whoever let go of it resumes it once it is settled.
+        return node.lifetime().is_undecided();
     };
-    let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-    if !node.lifetime().is_held() {
-        return Standing::Free;
+    if !guard.decides(node.as_node()) {
+        return false;
     }
-    if node.visible_state().is_ghost() || !guard.decides(node.as_node()) {
-        return Standing::Kept;
-    }
+    // A release landing afterwards resumes it.
     let gated: &mut Vec<(NodeId, crate::engine::graph::node::WeakNodeRef)> =
         &mut guard.creations_mut().awaiting_creator_decision;
     if !gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == node.identity().id) {
         gated.push((node.identity().id, Arc::downgrade(node)));
     }
-    Standing::Gated
+    true
 }
 
 #[cfg(all(test, not(lithia_loom)))]

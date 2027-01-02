@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lithia::{Accessor, DerivedHandle, SourceHandle, State, StateReader, node};
 use lithia_test::until;
@@ -132,20 +133,26 @@ async fn a_reader_that_comes_back_lets_a_node_go_on() {
     assert_eq!(*seen.lock().unwrap(), [10, 11, 12, 13]);
 }
 
-/// Once it has ended, a node a reader still holds keeps its last value, which its stream gives before it ends.
+/// Once it has ended, a node a reader still holds keeps its last value, which its stream gives before it ends; what reads it
+/// alone can change no more either, so that one's stream ends too.
 #[lithia::test]
 async fn an_ended_node_that_a_reader_holds_keeps_its_last_value() {
     let mut clock: Clock = Clock::new();
-    let mut values: lithia::Changes<u32> = clock.clock.as_ref().unwrap().changes();
+    let tick: DerivedHandle<u32> = clock.clock.take().unwrap();
+    let doubled: DerivedHandle<u32> = node!(|tick| *tick.get() * 2);
+    let (mut values, mut doubles): (lithia::Changes<u32>, lithia::Changes<u32>) = (tick.changes(), doubled.changes());
     lithia::flush().await;
     assert_eq!(*values.next().await.unwrap(), 10);
     // Holds the node, and reaches nothing until it is cloned.
-    let state: StateReader = clock.clock.take().unwrap().node.state();
+    let state: StateReader = tick.node.state();
+    drop(tick);
     let Clock { config, ticks, ended, .. } = clock;
     drop(config);
     ticks.add_permits(1);
     assert_eq!(*values.next().await.unwrap(), 11);
     assert!(values.next().await.is_none(), "the stream ends with the node");
+    let ends = async { while doubles.next().await.is_some() {} };
+    tokio::time::timeout(Duration::from_secs(10), ends).await.expect("the stream of what reads it ends too");
     until(|| ended.load(Ordering::SeqCst) == 1).await;
     assert_eq!(*state.get(), State::Ready);
 }
@@ -377,40 +384,6 @@ async fn a_node_awaits_the_load_its_body_hands_over_after_an_emit() {
     fetched.add_permits(1);
     until_live(base).await;
     assert_eq!(*seen.lock().unwrap(), [0, 10, 11]);
-}
-
-/// A run owed to a node nothing reached goes on as what asked for it goes again: the node ends with it.
-#[lithia::test]
-async fn a_node_ends_with_the_run_it_owed() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let gate: Arc<Semaphore> = Arc::new(Semaphore::new(1));
-    let started: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let price: SourceHandle<u32> = node!(1).scoped();
-    let rate: SourceHandle<u32> = node!(1);
-    let (opens, starts): (Arc<Semaphore>, Arc<Mutex<Vec<u32>>>) = (gate.clone(), started.clone());
-    let total: DerivedHandle<u32> = node!(async |price, rate| {
-        let total: u32 = *price.get() * *rate.get();
-        starts.lock().unwrap().push(total);
-        opens.acquire().await.unwrap().forget();
-        total
-    });
-    // Holds the node, and reaches nothing until it is cloned.
-    let state: StateReader = total.node.state();
-    until(|| *state.get() == State::Ready).await;
-    drop((price, total));
-    rate.set(2);
-    lithia::flush().await;
-    assert_eq!(*started.lock().unwrap(), [1], "nothing reaches it");
-    let back: StateReader = state.clone();
-    until(|| *started.lock().unwrap() == [1, 2]).await;
-    drop((back, state));
-    lithia::flush().await;
-    assert_eq!(lithia::testing::live_nodes().await, base + 3, "it is at work, and holds what it read");
-    gate.add_permits(1);
-    until_live(base + 1).await;
-    rate.set(3);
-    lithia::flush().await;
-    assert_eq!(*started.lock().unwrap(), [1, 2]);
 }
 
 /// Waits until `base` nodes are left.

@@ -149,7 +149,7 @@ impl<K: NodeValue> ValueLocation<K> {
     ) -> Result<Option<R>, DisposedError> {
         if context::begin_write(self.as_node().identity().id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the propagation window it was cut in.
-            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(None) };
+            return self.takes_a_value().map(|(): ()| None);
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
@@ -159,9 +159,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let mut next: Option<K>;
         let (written, after): (Written, R) = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
-            if self.visible_state().is_ghost() {
-                return Err(DisposedError);
-            }
+            self.takes_a_value()?;
             let current: Ref<K> = self.cell().load().expect("a node that is not disposed of has a value");
             next = Some(if guarded {
                 let _guard: ClosureGuard = ClosureGuard::enter();
@@ -188,7 +186,7 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn load(&self, value: ValueOnceThere) -> Result<(), DisposedError> {
         let node: &dyn AnyNode = self.as_node();
         if context::begin_write(node.identity().id, "a lithia write") {
-            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+            return self.takes_a_value();
         }
         let runtime: Option<Handle> = runtime_for_a_load(node);
         let load: Arc<Load> = Load::new(self.output_index());
@@ -197,9 +195,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let mut displaced: Displaced<K> = Displaced::default();
         let state: EndedOrBegun = {
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            if self.visible_state().is_ghost() {
-                return Err(DisposedError);
-            }
+            self.takes_a_value()?;
             // A failure it ends at the call, which every child looks at (spec §9.2), or the wait it begins.
             let state: EndedOrBegun = ends_with_a_value(self.visible_state()).max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
@@ -311,9 +307,17 @@ impl<K: NodeValue> ValueLocation<K> {
         }
     }
 
+    /// `Err(DisposedError)` where nothing written lands any more: it was disposed of, or has ended (spec §10.1, §10.5).
+    fn takes_a_value(&self) -> Result<(), DisposedError> {
+        if self.as_node().is_over(self.output_index()) { Err(DisposedError) } else { Ok(()) }
+    }
+
+    /// Panics for a write that a disposed node refused; one to a node that has merely ended does nothing (spec §10.1).
     #[track_caller]
-    pub(crate) fn ghost_write_panic(&self) -> ! {
-        panic!("lithia: write to a disposed node ({})", self.site())
+    pub(crate) fn panic_if_ghost(&self) {
+        if self.visible_state().is_ghost() {
+            panic!("lithia: write to a disposed node ({})", self.site())
+        }
     }
 
     /// The current value of an output.

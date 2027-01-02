@@ -5,6 +5,7 @@
 //! What happens to the body is the node's alone, and reaches an output only as its `resilience` says (spec §3.7 rule 5).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
@@ -12,6 +13,7 @@ use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::visible_state::VisibleState;
+use crate::engine::lifetime::support::counts::has_ended;
 use crate::{Failure, Site};
 
 impl dyn AnyNode {
@@ -21,6 +23,14 @@ impl dyn AnyNode {
         output
             .and_then(|index: u32| self.outputs().get(index as usize))
             .map_or(self.visible_state(), |cell: &Arc<dyn AnyOutput>| cell.visible_state())
+    }
+
+    /// Whether the output at `output`, or the node itself, takes no value any more: it was disposed of, or has ended, an output
+    /// with its host-node or by itself (spec §10.1, §10.2, §10.5).
+    pub(crate) fn is_over(&self, output: Option<u32>) -> bool {
+        self.visible_state_of(output).is_ghost()
+            || (has_ended(self.lifetime()) && !self.visible_state().is_ghost())
+            || output.is_some_and(|index: u32| self.outputs()[index as usize].lifetime().blocks.load(Ordering::SeqCst))
     }
 
     /// The output `sub_node` is of; none for a sub-node of the node itself, a layer's among them.

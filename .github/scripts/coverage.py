@@ -7,7 +7,7 @@
   coverage.py [--out FILE]
   coverage.py --table FILE
 
-Runs the tests `cargo test --workspace --features lithia-bench/counters` runs, instrumented, and
+Runs the tests `cargo test --workspace` runs, instrumented, and
 reports the crates in REPORTED. Writes cargo-llvm-cov's JSON summary to FILE (default
 target/coverage/summary.json) and prints a table per crate, which also goes to the GitHub step
 summary; `--table` prints that of a summary already written. Needs cargo-llvm-cov and rustup's
@@ -36,7 +36,7 @@ REPORTED: list[str] = ["lithia-core", "lithia-macro", "lithia-parsing", "lithia-
 UNREPORTED: list[str] = ["lithia-bench", "lithia-validation", "lithia-test", "lithia-renamed"]
 METRICS: list[str] = ["lines", "regions", "functions"]
 COMMAND: list[str] = [
-    "cargo", "llvm-cov", "--workspace", "--features", "lithia-bench/counters", "--locked",
+    "cargo", "llvm-cov", "--workspace", "--locked",
     *[arg for name in UNREPORTED for arg in ("--exclude-from-report", name)],
     "--json", "--summary-only",
 ]

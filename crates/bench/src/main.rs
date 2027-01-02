@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Runs the harness's cases and series on lithia and writes their timings and the environment, as lithia-compare
-//! does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N] [--counters]`.
+//! does: `lithia-bench [--out DIR] [--only lithia] [--case NAME] [--cpus N] [--fixed N]`.
 
 use lithia_bench::harness::{self, Options};
 use lithia_bench::measure::environment::BUILD;
@@ -21,26 +21,10 @@ fn main() {
         std::process::exit(2);
     }
     let workers: Option<usize> = options.workers;
-    // Built with the `counters` feature, `--counters` also counts the rises of support in each case.
-    #[cfg(feature = "counters")]
-    let counting: bool = args.iter().any(|a: &String| a == "--counters");
-    #[cfg(feature = "counters")]
-    if counting {
-        lithia_bench::measure::counters::install();
-    }
     harness::write(
         &options,
         &LIBRARY,
-        |case: &'static lithia_bench::cases::Case| {
-            #[cfg(feature = "counters")]
-            let _ = lithia_bench::measure::counters::take();
-            let stats: lithia_bench::measure::Stats = workloads::run(case, workers);
-            #[cfg(feature = "counters")]
-            if counting {
-                println!("{}", lithia_bench::measure::counters::take().line(case.name));
-            }
-            stats
-        },
+        |case: &'static lithia_bench::cases::Case| workloads::run(case, workers),
         |series: &'static lithia_bench::cases::Series, width: u64, rounds: u64| {
             workloads::point(series, width, rounds, workers)
         },

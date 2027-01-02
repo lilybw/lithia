@@ -18,7 +18,6 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::lifetime::handles::{
     HandleAnchoring, anchor_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
 };
-use crate::engine::lifetime::support::counts::settle_later;
 use crate::{DisposedError, Failure, Ref, State};
 
 /// What a reader holds: its node, the output its handle named, and how it counts, as an `Accessor` does (spec §10.1).
@@ -79,16 +78,10 @@ impl PartReader {
 impl Clone for PartReader {
     /// Outside a capture this keeps the reader cloned too; a body's capture counts alone (spec §3.4).
     fn clone(&self) -> PartReader {
-        let captured: bool = crate::expand::capture::active();
-        if !captured {
+        if !crate::expand::capture::active() {
             self.keep();
         }
-        let clone: PartReader = PartReader::new(&self.handle, self.handle.part);
-        if captured && !self.counted.load(std::sync::atomic::Ordering::Relaxed) {
-            // The capture may be the first to reach the node, which then runs what it declined (spec §7.2).
-            settle_later(self.handle.node.clone());
-        }
-        clone
+        PartReader::new(&self.handle, self.handle.part)
     }
 }
 

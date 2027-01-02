@@ -19,6 +19,7 @@ mod first_steps;
 mod formatting;
 mod gate;
 mod generated;
+mod held_through_a_reader;
 mod inferred_async;
 mod interop;
 mod keyed;
