@@ -14,6 +14,8 @@ use lithia::{DerivedHandle, SourceHandle, State, node};
 use lithia_test::until;
 use tokio::sync::Notify;
 
+use crate::gate::{Gate, Hold, gate};
+
 /// What each run of a reader saw.
 type Seen<T> = Arc<Mutex<Vec<T>>>;
 
@@ -204,4 +206,36 @@ async fn a_load_that_waited_steps_in_the_poll_the_one_before_lands_in() {
     until(|| *host.a.get() == 3).await;
     settled(&n).await;
     assert_eq!((polled.load(Ordering::SeqCst), &seen.lock().unwrap()[..]), (1, &[0, 3][..]));
+}
+
+/// A load from outside whose first step is under way shows no `Pending` yet, though a newer block of its keyed node
+/// suspends meanwhile (spec §4.7, §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_block_that_suspends_during_the_first_step_of_a_load_from_outside_shows_no_pending() {
+    let n: SourceHandle<u32> = node!(1);
+    let maker: DerivedHandle<Option<SourceHandle<u32>>> = node!(|n| {
+        let n: u32 = *n.get();
+        // A block that emits is its node's body, and replaces a load from outside only once it gives a value.
+        Some(node!(async { if *n == 1 { emit { node: 1 }; } std::future::pending::<()>().await; }, { key: 0u8 }))
+    });
+    lithia::flush().await;
+    let kept: SourceHandle<u32> = maker.get().as_ref().clone().expect("the maker ran");
+    until(|| *kept.get() == 1).await;
+    let (held, first_step): (Hold, Gate) = gate();
+    let begun: Arc<AtomicU32> = Arc::default();
+    let (loaded, begins): (SourceHandle<u32>, Arc<AtomicU32>) = (kept.clone(), begun.clone());
+    let loading: tokio::task::JoinHandle<()> = tokio::spawn(async move {
+        loaded.load(async move {
+            begins.store(1, Ordering::SeqCst);
+            held.hold();
+            5
+        });
+    });
+    until(|| begun.load(Ordering::SeqCst) == 1).await;
+    n.set(2);
+    lithia::flush().await;
+    assert_eq!((*kept.get(), *kept.node.state().get()), (1, State::Ready));
+    first_step.open();
+    loading.await.unwrap();
+    assert_eq!((*kept.get(), *kept.node.state().get()), (5, State::Ready));
 }

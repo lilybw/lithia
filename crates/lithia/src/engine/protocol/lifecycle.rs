@@ -397,13 +397,13 @@ pub(crate) fn end_first_poll(
     {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         let sched: &mut SchedulingState = &mut guard;
-        // A superseded, cancelled or torn-down run, or an item owed to propagation windows an earlier run released
+        // A superseded, overtaken or torn-down run, or an item owed to propagation windows an earlier run released
         // (delivered through child windows), goes through `after_poll`.
         let slot: RunSlot = match sched.body_run_state().run_in_flight.take() {
             Some(slot)
                 if slot.id == control.id()
                     && !slot.restart
-                    && !control.is_cancelled()
+                    && !is_overtaken(node.scheduling(), slot.id)
                     && !(own_stamp.is_some()
                         && slot.served.iter().any(|record: &ServedPropagationWindow| record.released)) =>
             {
@@ -415,12 +415,10 @@ pub(crate) fn end_first_poll(
             }
         };
         control.set_first_release_done();
-        if !is_overtaken(node.scheduling(), slot.id) {
-            if ending::note_emission(node.as_node(), sched, Some(slot.id), None) {
-                work.ends = Some(node.clone());
-            }
-            work.dropped_loads.append(node.visible_state().body_ended(slot.id));
+        if ending::note_emission(node.as_node(), sched, Some(slot.id), None) {
+            work.ends = Some(node.clone());
         }
+        work.dropped_loads.append(node.visible_state().body_ended(slot.id));
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
         let_go = end_unsuperseded(node, sched, slot, (own_stamp, polled_at), RunEnd::Finished, work);
     }
@@ -595,7 +593,8 @@ fn end_run(
             }
         };
         let restart: bool = slot.restart && end == RunEnd::Finished && !node.visible_state().is_ghost();
-        if restart || control.is_cancelled() {
+        // A write that overtook it left it what it created, whether or not that has cancelled it yet (spec §8, §10.1).
+        if slot.restart || is_overtaken(node.scheduling(), slot.id) {
             work.take_generation(sched);
         }
         if restart {
@@ -1131,7 +1130,7 @@ mod tests {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let stamp: Stamp = ids::next_stamp();
-        // (the slot's run id, restarting, cancelled, an item's stamp, a propagation window released already) -> ended
+        // (the slot's run id, restarting, overtaken, an item's stamp, a propagation window released already) -> ended
         // here
         let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
             (RunId::NONE, false, false, Stamp::NONE, false, true),
@@ -1143,16 +1142,14 @@ mod tests {
             (RunId::NONE, false, false, Stamp::NONE, true, true),
             (RunId::NONE, true, true, stamp, true, false),
         ];
-        for (id, restart, cancelled, own, released, ends) in table {
+        for (id, restart, overtaken, own, released, ends) in table {
             let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(released, 1), (false, 0)]);
             slot.restart = restart;
-            if cancelled {
-                control.cancel();
-            }
+            node.scheduling().current_run.store(if overtaken { RunId::FIRST } else { RunId::NONE }, Ordering::SeqCst);
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
             let ended: Option<PropagationWindowTokens> =
                 end_first_poll(&node, &control, (own, Stamp::NONE), &mut AfterUnlock::default());
-            let case: String = format!("{id:?} {restart} {cancelled} {own:?} {released}");
+            let case: String = format!("{id:?} {restart} {overtaken} {own:?} {released}");
             assert_eq!(ended.is_some(), ends, "{case}");
             assert_eq!(node.scheduling().lock().body_run_state().run_in_flight.is_none(), ends, "{case}");
             if let Some(tokens) = ended {
@@ -1308,26 +1305,6 @@ mod tests {
             work.spawns.clear();
             drain(&mut work);
             node.scheduling().lock().body_run_state().entries = Default::default();
-        }
-    }
-
-    #[test]
-    fn a_run_its_node_has_moved_past_ends_with_its_node_still_pending() {
-        // the node's run id, as the first run ends -> its pending ended
-        for (runs, ended) in [(RunId::NONE, true), (RunId::FIRST, false)] {
-            let node: NodeRef =
-                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-            node.visible_state().phase.store(phase::PENDING, Ordering::SeqCst);
-            node.scheduling().current_run.store(runs, Ordering::SeqCst);
-            let mut work: AfterUnlock = AfterUnlock::default();
-            let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
-            node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
-            let tokens: Option<PropagationWindowTokens> =
-                end_first_poll(&node, &control, (Stamp::NONE, Stamp::NONE), &mut work);
-            tokens.expect("nothing superseded it").close();
-            assert_eq!(node.visible_state().phase() & phase::PENDING == 0, ended, "{runs:?}");
-            let shown: bool = node.visible_state().phase() & phase::STABILIZED_PENDING != 0;
-            assert!(!shown, "a pending it leaves passes until the next run decides: {runs:?}");
         }
     }
 

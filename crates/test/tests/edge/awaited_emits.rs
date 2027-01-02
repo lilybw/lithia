@@ -1487,6 +1487,41 @@ async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
     assert_eq!(ends_of_a_loop_through_loads(true).await, (vec![1, 2, 3, 4], 4, 4));
 }
 
+/// The writer of a loop is cut in the window where a load that waited lands with the one before it, as that load was made
+/// on its chain: the other readers run there, and it once that window has settled (spec §7.4).
+#[lithia::test]
+async fn a_writer_is_cut_where_a_load_that_waited_lands_with_the_one_before_it() {
+    let (a, starts): (SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(false));
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let of_a: Arc<LoadsByInput> = loads.clone();
+    let next: DerivedHandle<u32> = node!(|a| {
+        let (input, loads): (u32, Arc<LoadsByInput>) = (*a.get(), of_a.clone());
+        emit { node: async move { if input < 3 { loads.load(input).await } else { input } } };
+    });
+    let read: Seen<(&'static str, u32)> = Arc::default();
+    let by_writer: Seen<(&'static str, u32)> = read.clone();
+    let by_reader: Seen<(&'static str, u32)> = read.clone();
+    let to_a: Setter<u32> = a.setter();
+    let _writer: DerivedHandle<()> = node!(|starts, next| {
+        by_writer.lock().unwrap().push(("writer", *next.get()));
+        if *starts.get() && *next.get() < 3 {
+            to_a.set(3);
+        }
+    });
+    // Made after the writer, so it runs after it where neither is cut.
+    let _reader: DerivedHandle<()> = node!(|next| by_reader.lock().unwrap().push(("reader", *next.get())));
+    until(|| loads.started() == [1]).await;
+    a.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    starts.set(true);
+    lithia::flush().await;
+    assert_eq!(*a.get(), 3, "the load for 3 waits for the one for 2");
+    read.lock().unwrap().clear();
+    loads.gate(2).notify_one();
+    until(|| read.lock().unwrap().len() == 2).await;
+    assert_eq!(*read.lock().unwrap(), [("reader", 3), ("writer", 3)]);
+}
+
 /// A load handed over once the one before it has landed waits for none, and comes in the window the writer wrote `a` in:
 /// the cut writer's rerun leaves `a` alone (spec §7.4).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]

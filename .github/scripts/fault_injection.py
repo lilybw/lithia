@@ -311,21 +311,18 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     FaultInjectionTest(
-        "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
-        "        {\n",
-        "lib", "a_run_its_node_has_moved_past_ends_with_its_node_still_pending",
+        "K4", "A block that a write or a keyed refresh stopped ending as a completed run, its node `Ready` before what "
+        "stopped it delivers", "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    && !is_overtaken(node.scheduling(), slot.id)\n",
+        "",
+        "lib", "a_first_poll_ends_its_run_in_one_section_only_if_nothing_else_must_deliver_it",
     ),
     FaultInjectionTest(
-        "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block "
-        "suspends (spec §7.3 item 4, §8)",
+        "K23", "A block that a write overtook, but has yet to cancel, ending with what it created kept (spec §8, §10.1)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
-        "        if is_overtaken(node.scheduling(), slot.id) {\n"
-        "            node.visible_state().show_pending();\n"
-        "        } else {\n",
-        "lib", "a_run_its_node_has_moved_past_ends_with_its_node_still_pending",
+        "        if slot.restart || is_overtaken(node.scheduling(), slot.id) {\n",
+        "        if slot.restart || control.is_cancelled() {\n",
+        "loom", "case_aq_a_write_releases_a_superseded_blocks_creations",
     ),
     FaultInjectionTest(
         "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor "
@@ -1185,8 +1182,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
-        "        if false {\n",
+        "        work.dropped_loads.append(node.visible_state().body_ended(slot.id));\n",
+        "",
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     FaultInjectionTest(
@@ -1522,11 +1519,11 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     ),
     FaultInjectionTest(
         "G86", "The writers of the chain that a waiting load was made in left out where it takes its first step in the "
-        "poll of another, so a loop through it goes on a round more (spec §7.4)",
+        "poll of another, so a loop's writer reruns where it is to be cut (spec §7.4)",
         "crates/lithia/src/engine/run/load.rs",
         "            steps.join(&waited.origin.windows);\n",
         "",
-        "edge", "a_loop_through_a_load_that_waited_is_cut_as_any_other",
+        "edge", "a_writer_is_cut_where_a_load_that_waited_lands_with_the_one_before_it",
     ),
     FaultInjectionTest(
         "G39", "The `Pending` of a node shown by its body before the load it awaits was polled, whose value may be there "
@@ -1534,7 +1531,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/graph/visible_state.rs",
         "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {\n",
         "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) || true {\n",
-        "edge", "a_value_there_at_once_shows_no_pending",
+        "edge", "a_block_that_suspends_during_the_first_step_of_a_load_from_outside_shows_no_pending",
     ),
     FaultInjectionTest(
         "G44", "An emit landing in an output that was disposed while its host-node's body runs on (spec §3.7, §10.5)",
