@@ -33,6 +33,11 @@ node's write lock, inside a closure guard that refuses writes; a read closure ru
 side. What any of them lets go of drops once the lock is released (spec §10.3). A stream's waker is woken with
 no lock of its node held, the lock of the stream's sender included.
 
+One cycle is open (`docs/known_bugs.md`). A handle cloned or dropped in a read closure may settle its node, which waits for
+the look's lock or a scheduling lock under the value cell. The start of an async source's run holds its scheduling lock and
+waits for its block's, and an item that lands there holds the block's and waits for the value cell. All three have to meet on
+one node.
+
 ## The table
 
 | Lock | Guards | Taken under | Takes inside | Leaf |
@@ -44,7 +49,7 @@ no lock of its node held, the lock of the stream's sender included.
 | Stabilization lock (`StampRecord::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
 | Body and comparator lock (`BodyAndValue::code`, a `BodyAndComparator`; `NoBody::equals`) | a derived node's body and comparator, or a plain source's comparator, which disposal and a keyed refresh replace | nothing; a write lock (a source write's copy of the comparator); or a scheduling lock (a run start) | nothing: a run start copies the body, enters `Pending`, moves the run id and lets go | yes |
 | Async source's block (`AsyncBlock::in_place`, a `BlockAndComparator`) | the block in place, which is its code until it starts, what it leaves alone and its lease; the comparator; and the node's run id, which names that block: `BlockAndComparator::replace` alone moves either | nothing (a keyed refresh, disposal, a cut rerun); a write lock (a write, which replaces the block and succeeds, and an item, which finds its run still the node's and lands); or a scheduling lock (a run start, a seed, a panicking run's failure) | where something lands, the value cell, an output's cell, a slot of awaited loads and the error's lock, and no user code: the comparators have run by then | no |
-| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the lock of an async source's block where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
+| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the lock of an async source's block where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it; but for a read closure, in which a handle may settle its node | yes, but for a read closure |
 | Output's comparator (`OutputComparator::ReleasedWhenFreed`) | an output's comparator that owns data, until its host-node is freed | a write lock (a comparison copies it), or nothing (a source host-node's creation, freeing) | nothing: held for a copy or a take; the comparator runs and drops once it is released | yes |
 | Awaited loads (`VisibleState::awaited`, an `AwaitedLoadsSlot`) | the loads a node or an output awaits, whose each is, and the phase bits that go with them: a landing, a write, a run's end and a failure each ask and change both under it | a write lock, a scheduling lock (a failure by parents, a run start), the lock of an async source's block, or nothing (a landing that asks whether it still counts) | the error's lock; for what a load's code emits elsewhere, the slot that awaits that load, under the write lock alone | no |
 | Error (`VisibleState::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, the slot of awaited loads, a scheduling lock, the lock of an async source's block (a write's success, an item's landing or a failure), or nothing | nothing | yes |

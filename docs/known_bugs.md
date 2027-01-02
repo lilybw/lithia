@@ -65,6 +65,10 @@ None.
 - A cut writer's rerun and a host-node's outputs: design spec §14.
 - A body that is held and reflows a node to be culled, whose work hangs, again and again gives that node ten more seconds
   each time (spec §10.1).
+- Three threads can wait for each other for good at one async source, `let v = node!(async { … })`: one clones or drops a
+  handle on it inside `v.with(|value| …)`, another starts a run of it, and an item of it lands. The handle waits only
+  where it may decide whether the node goes on, such as the last one. Take the value out first, `let value = v.get();`, and
+  clone or drop the handle after (`docs/design/locks.md`).
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts

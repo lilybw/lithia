@@ -391,6 +391,24 @@ fn the_readers_of_a_change_are_the_edges_to_a_sub_node_it_changed() {
     assert_eq!(children.iter().map(|child: &NodeRef| child.identity().id).collect::<Vec<NodeId>>(), ids);
 }
 
+/// A reader left out takes no reference: the last one to its node, dropped there, would free it under the lock that freeing
+/// it takes.
+#[test]
+fn a_reader_that_is_not_asked_for_is_not_upgraded() {
+    let node: crate::api::handle::SourceHandle<u32> = source();
+    let reader: NodeRef = node.node.erased();
+    let mut sched: Box<SchedulingState> = new_sched();
+    sched.subscribers.insert(reader.identity().id, SubNode::NODE, Arc::downgrade(&reader));
+    let references: usize = Arc::strong_count(&reader);
+    let asked: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    let readers: Vec<NodeRef> = sched.readers_where(|_: SubNode| {
+        asked.set(true);
+        assert_eq!(Arc::strong_count(&reader), references, "upgraded before it is asked for");
+        false
+    });
+    assert!(asked.get() && readers.is_empty());
+}
+
 #[test]
 fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let scope: Arc<Scope> = Scope::new();
