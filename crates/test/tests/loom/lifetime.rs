@@ -484,6 +484,38 @@ fn a_reader_of_a_scoped_node_is_made_and_held_as_its_last_handle_goes() {
     });
 }
 
+/// A reader that alone holds a scoped node is disposed of as its last handle goes: the node ends, and another reader with it
+/// (spec §10.2, §10.4).
+#[test]
+fn a_reader_that_holds_a_scoped_node_is_disposed_of_as_its_last_handle_goes() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (go, price, reader, maker): (SourceHandle<bool>, SourceHandle<u32>, DerivedHandle<()>, DerivedHandle<()>) =
+            scope.batch(|| {
+                let (go, price): (SourceHandle<bool>, SourceHandle<u32>) = (node!(false), node!(1).scoped());
+                node!(|price| drop(price.get()));
+                let reader: DerivedHandle<()> = node!(|price| drop(price.get()));
+                let disposed: DerivedHandle<()> = reader.clone();
+                let maker: DerivedHandle<()> = node!(|go| {
+                    if *go.get() {
+                        lithia::dispose(disposed);
+                    }
+                });
+                (go, price, reader, maker)
+            });
+        scope.flush();
+        drop(price);
+        let goes: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(reader));
+        scope.batch(|| go.set(true));
+        scope.flush();
+        goes.join().unwrap();
+        scope.flush();
+        drop((go, maker));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// A handle comes on a scoped node at work as its last one goes: it goes on for good, or is over for good (spec §10.1, §10.2).
 #[test]
 fn a_handle_comes_on_a_scoped_node_at_work_as_its_last_goes() {

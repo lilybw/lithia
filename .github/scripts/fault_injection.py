@@ -213,6 +213,14 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "a_handle_that_comes_as_the_last_goes_lets_a_node_at_work_emit_again",
     ),
     FaultInjectionTest(
+        "H9", "Settling a reader whose parents its disposal has just taken forgetting the mark that the disposal asks for, so "
+        "the scoped node it alone held never ends (spec §10.1)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "        if !was_taken {\n            look::forget(lifetime);\n        }\n",
+        "        let _ = was_taken;\n        look::forget(lifetime);\n",
+        "loom", "a_reader_that_holds_a_scoped_node_is_disposed_of_as_its_last_handle_goes",
+    ),
+    FaultInjectionTest(
         "H4", "A node that has ended taking what is written to it (spec §10.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "            || (has_ended(self.lifetime()) && !self.visible_state().is_ghost())\n",

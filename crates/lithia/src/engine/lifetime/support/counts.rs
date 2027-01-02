@@ -9,7 +9,7 @@ use std::task::Waker;
 
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::DroppedLoads;
-use crate::engine::graph::node::{AnyNode, NodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, Parents};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::ending;
 use crate::engine::lifetime::op::{self, Operation};
@@ -20,7 +20,7 @@ use crate::engine::lifetime::support::flags::{
     BLOCKS, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, LOOKED_THROUGH, SUPPORTED,
 };
 use crate::engine::lifetime::support::look::{self, Look};
-use crate::engine::sync::{AtomicU64, seq_cst_handshake};
+use crate::engine::sync::{AtomicU64, MutexGuard, seq_cst_handshake};
 
 /// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
 pub(in crate::engine::lifetime) fn count(cell: &AtomicU64) -> i64 {
@@ -122,10 +122,14 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     // One that lives by handles alone goes on through the readers that hold its parents too.
     let holds_no_more: bool = has_ended(lifetime) || (has_no_handle() && !lifetime.lives_by_handles_alone());
     if holds_no_more && look::is_marked(lifetime) {
-        if let Some(parents) = node.lock_parents() {
+        // Whoever took the list asks for the mark after, and settles them by it.
+        let was_taken: bool = node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| -> bool {
             reached.extend(parents.iter().flatten().cloned());
+            parents.is_none()
+        });
+        if !was_taken {
+            look::forget(lifetime);
         }
-        look::forget(lifetime);
     }
     change.finish(node.as_node());
     told_of_the_mark.into_iter().for_each(Waker::wake);
