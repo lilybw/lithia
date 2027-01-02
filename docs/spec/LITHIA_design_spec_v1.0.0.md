@@ -847,7 +847,7 @@ last.load(count_visits(7));                                // the same from outs
 last.set(3);                                               // the latest write: drops the load
 ```
 
-- The body goes on. The run takes the future's first step once the body's poll has ended; a value not there then goes on in a task of its own, and the node it is for is `Pending` with the value it has, until the value arrives and is written as any value is. A value there at once is delivered with what the poll emitted and shows no `Pending`, so `emit { a: async move { id * 10 }, b: async move { id * 100 } }` runs a reader of both once (7.3).
+- The body goes on. The run takes the future's first step once the body's poll has ended; a value not there then goes on in a task of its own, and the node it is for is `Pending` with the value it has, until the value arrives and is written as any value is. A value there at once is delivered with what the poll emitted and shows no `Pending`, so `emit { a: async move { id * 10 }, b: async move { id * 100 } }` runs a reader of both once (7.3, Case CW).
 - Two futures of one body that block in their first step block one after another. What they do after their first `.await` runs side by side, and so does work given to `lithia::spawn_blocking`.
 - A future that isn't ready is polled twice as it starts, by the run and then by its task, which wakes it where it waits from there on. From outside a body, `load` takes the first step itself, before it returns.
 - The latest write stands, and a load counts from where it was handed over, not from where it lands. Another value or another load for the same node drops it. Under input that keeps changing, a load that took over from an earlier run's is let land first, and of those after it only the last waits, so the node still moves. So does a write of the value the node already has, which is how to cancel one: `last.set(*last.get())` (6.4).
@@ -1920,11 +1920,11 @@ Devtools are out of scope and on the roadmap (16).
 
 ## 13. Validation cases
 
-Case A is the agreed acceptance case. Cases B to CV pin down the rules above, and most rules cite the cases that pin them; Cases K and O pinned down generator bodies and are retired, their letters kept; where a case and the rules disagree, the rules win and the case is corrected.
+Case A is the agreed acceptance case. Cases B to CW pin down the rules above, and most rules cite the cases that pin them; Cases K and O pinned down generator bodies and are retired, their letters kept; where a case and the rules disagree, the rules win and the case is corrected.
 
 Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in `tests/validation`, in the file of its sub-domain below, and named for its letter and subject, `case_bv_whole_batches`; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
 
-All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Cases AG and CP are plain `#[test]`s, `case_ai_under_a_plain_tokio_runtime` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+All 99 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Cases AG and CP are plain `#[test]`s, `case_ai_under_a_plain_tokio_runtime` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | File |
 | --- | --- | --- |
@@ -2028,6 +2028,7 @@ All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | CT | An async block that emits its node's own value feeds it: `Ready` from the first emit, its own emits stopping nothing, until a write from outside stops it, with outputs or without | `api/emits.rs` |
 | CU | An emit writes the node of the body it is written in: a closure of the body called there does, and one carried into another body panics, naming both, and changes neither node | `api/emits.rs` |
 | CV | An `emit` takes a value or a future alike | `api/chroma.rs` |
+| CW | Futures of one `emit` whose values are there at once reach a reader of both in one run, and one that isn't ready holds neither back | `api/emits.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 
