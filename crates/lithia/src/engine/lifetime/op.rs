@@ -155,14 +155,17 @@ fn run() {
 /// it now (spec §7.2, Creator order).
 pub(crate) fn defer_resume(node: &NodeRef) {
     let weak: WeakNodeRef = std::sync::Arc::downgrade(node);
-    let queued: bool = OP
+    let now: Option<bool> = OP
         .try_with(|op: &RefCell<OperationState>| {
             let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
             op.resumes.push(weak);
             op.depth == 0 && !op.running
         })
-        .unwrap_or(false);
-    if queued {
-        run();
+        .ok();
+    match now {
+        Some(true) => run(),
+        Some(false) => {}
+        // The thread is shutting down, and the caller has settled the node.
+        None => crate::engine::protocol::after_unlock::resume(node),
     }
 }

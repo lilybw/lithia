@@ -355,9 +355,11 @@ impl SchedulingState {
         })
     }
 
-    /// Lets go of the holdover's keyed nodes into `out`.
+    /// Lets go of the holdover's keyed nodes into `out`, as a run ends: it has decided on those it took over, also where
+    /// it panicked as it compared what one captured.
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) {
         if let Some(creations) = self.creations.as_deref_mut() {
+            creations.keyed_nodes.iter().for_each(|node: &NodeRef| node.lifetime().set_undecided(false));
             creations.holdover.drain_into(out);
         }
     }

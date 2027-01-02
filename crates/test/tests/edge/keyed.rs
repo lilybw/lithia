@@ -1456,3 +1456,39 @@ async fn a_refresh_by_a_block_writes_what_the_block_emits_and_nothing_else() {
     gate.notify_one();
     lithia_test::until(|| shows() == (lithia::State::Ready, 41)).await;
 }
+
+/// A captured value whose comparison with 1 panics.
+#[derive(Clone)]
+struct PanicsAtOne(u32);
+
+impl PartialEq for PanicsAtOne {
+    fn eq(&self, other: &PanicsAtOne) -> bool {
+        assert!(self.0 != 1 && other.0 != 1, "a comparison");
+        self.0 == other.0
+    }
+}
+
+/// A run that panics as it compares what a keyed node captured has taken the node over: that follows its parents still.
+#[lithia::test]
+async fn a_keyed_node_runs_on_as_the_comparison_of_its_captures_panics() {
+    let (tick, version): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+    let made: Arc<std::sync::Mutex<Option<DerivedHandle<u32>>>> = Arc::default();
+    let maker: DerivedHandle<()> = node!(|version| {
+        let captured: PanicsAtOne = PanicsAtOne(*version.get());
+        let child: DerivedHandle<u32> = node!(
+            |tick| {
+                let _ = &captured;
+                *tick.get()
+            },
+            { key: 0u8 },
+        );
+        *made.lock().unwrap() = Some(child);
+    });
+    lithia::flush().await;
+    let child: DerivedHandle<u32> = made.lock().unwrap().clone().unwrap();
+    version.set(1);
+    lithia::flush().await;
+    assert!(maker.node.error().get().is_some());
+    tick.set(50);
+    lithia_test::until(|| *child.get() == 50).await;
+}

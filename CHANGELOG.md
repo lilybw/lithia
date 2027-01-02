@@ -394,6 +394,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 10.1, 11.4 | Whether a handle holds a scoped or replaced node through its readers is looked for as its own last handle goes, one look at a time in the process | design review |
 | 12 | The trace event on an operation that counted rises is gone: a handle settles the one node it is taken on, and walks nowhere | design |
 | 10.5 | Fixed: a deep chain below a node that is disposed of overflowed a small stack, as each constant looked at its children within the call | review |
+| 7.2, 10.1 | Fixed: a keyed node with a handle outside was held back until its maker ran again, and `flush` waited, where the maker's run panicked as it compared what the node had captured | review |
 
 ## 0.4.0
 

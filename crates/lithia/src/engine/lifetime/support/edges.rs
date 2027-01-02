@@ -161,8 +161,8 @@ fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
     leave_maker(node);
-    crate::engine::lifetime::op::defer_resume(node);
     settle_later(node.clone());
+    crate::engine::lifetime::op::defer_resume(node);
 }
 
 /// Has `node`'s maker, if one holds it, let go of it. The caller settles the node.
@@ -195,12 +195,12 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
         let _: Option<WeakNodeRef> = member.lifetime().hold_in(None);
-        crate::engine::lifetime::op::defer_resume(&member);
         // A keyed one may be a constant now that nothing refreshes it.
         if member.keyed().is_some() {
             crate::engine::lifetime::last_item::come_to_rest(&member);
         }
         creation_lost(member.lifetime());
-        settle_later(member);
+        settle_later(member.clone());
+        crate::engine::lifetime::op::defer_resume(&member);
     }
 }

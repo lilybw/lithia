@@ -61,7 +61,7 @@ pub(crate) fn start_run(
         // which its creator decides first, once the creator has moved on.
         let waits: bool = sched.body_run_state().run_in_flight.is_some()
             || whole_propagation_windows_wait(node.as_node(), sched)
-            || (node.lifetime().creator().is_some() && is_gated(node, creator.as_ref()));
+            || is_gated(node, creator.as_ref());
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
