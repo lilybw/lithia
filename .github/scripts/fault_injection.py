@@ -167,12 +167,11 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
     ),
     FaultInjectionTest(
-        "H1", "A handle that comes on a node held by none not counted in what the node reads, which ends under it (spec "
-        "§10.1, §10.2)",
+        "H1", "A handle that comes on a node that is to end with its next emission not letting it go on (spec §10.1)",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "        settle_now(vec![node()]);\n",
-        "        let _ = node;\n",
-        "loom", "a_handle_that_comes_as_the_last_goes_holds_what_the_node_reads",
+        " | LOOKED_THROUGH | ENDS_WITH_NEXT_EMISSION) != SUPPORTED {\n",
+        " | LOOKED_THROUGH) != SUPPORTED {\n",
+        "edge", "a_reader_that_comes_back_lets_a_node_go_on",
     ),
     FaultInjectionTest(
         "H2", "A scoped node held by its own handles alone, not by those of what reads it (spec §10.2)",
@@ -219,6 +218,14 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        if !was_taken {\n            look::forget(lifetime);\n        }\n",
         "        let _ = was_taken;\n        look::forget(lifetime);\n",
         "loom", "a_reader_that_holds_a_scoped_node_is_disposed_of_as_its_last_handle_goes",
+    ),
+    FaultInjectionTest(
+        "H10", "A node that its maker's next run replaced started before that has settled it, on the input that "
+        "superseded its maker (spec §7.2, Creator order)",
+        "crates/lithia/src/engine/protocol/link.rs",
+        "        return node.lifetime().is_undecided();\n",
+        "        return false;\n",
+        "loom", "a_superseded_runs_creation_waits_for_the_restart",
     ),
     FaultInjectionTest(
         "H4", "A node that has ended taking what is written to it (spec §10.1)",
