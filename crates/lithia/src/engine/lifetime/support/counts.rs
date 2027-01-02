@@ -14,11 +14,12 @@ use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::ending;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support::edges::{
-    count_held_reader, counted_children, creation_lost, recount_output, writes_no_more,
+    counted_children, creation_lost, end_output_if_over, recount_output, writes_no_more,
 };
 use crate::engine::lifetime::support::flags::{
-    BLOCKS, ENDS_WITH_NEXT_EMISSION, HOLDS_ITS_PARENTS, LAST_EMISSION_OUT, SUPPORTED,
+    BLOCKS, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, LOOKED_THROUGH, SUPPORTED,
 };
+use crate::engine::lifetime::support::look::{self, Look};
 use crate::engine::sync::{AtomicU64, seq_cst_handshake};
 
 /// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
@@ -34,15 +35,16 @@ pub(in crate::engine::lifetime) fn flags_of(lifetime: &Lifetime) -> u32 {
     lifetime.support_flags.load(Ordering::SeqCst)
 }
 
-/// Whether something holds the node up, from its counts now, under its scheduling lock. A disposed node's body gives its outputs
-/// no value any more, so of its own only the nodes that may write one of them still do (spec §10.4).
-pub(super) fn is_live(node: &dyn AnyNode) -> bool {
+/// Whether something holds the node up, from its counts now, under its scheduling lock; `is_over` if a look found no handle
+/// that does. What a disposed one counts on its outputs' readers stays only while a node may write one of them (spec §10.4).
+pub(super) fn is_live(node: &dyn AnyNode, is_over: bool) -> bool {
     let lifetime: &Lifetime = node.lifetime();
     if node.visible_state().is_ghost() {
         return lifetime.supporting_writers() > 0;
     }
     if lifetime.lives_by_handles_alone() {
-        return lifetime.is_held_by_handles();
+        // Whoever had it live so, or took its last handle, since it was looked at settles it again.
+        return !is_over;
     }
     lifetime.anchors.load(Ordering::SeqCst) > 0
         || (count(&lifetime.blocking_parents) <= 0 && count(&lifetime.support_edges) > 0)
@@ -59,7 +61,7 @@ pub(crate) fn has_ended(lifetime: &Lifetime) -> bool {
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
     lifetime.anchors.fetch_add(count, Ordering::SeqCst);
     seq_cst_handshake();
-    if flags_of(lifetime) & (HOLDS_ITS_PARENTS | ENDS_WITH_NEXT_EMISSION) != HOLDS_ITS_PARENTS {
+    if flags_of(lifetime) & (SUPPORTED | HANDLES_WATCHED | LOOKED_THROUGH | ENDS_WITH_NEXT_EMISSION) != SUPPORTED {
         let _op: Operation = op::enter();
         settle_now(vec![node()]);
     }
@@ -85,15 +87,22 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let mut told_of_the_mark: Vec<Waker> = Vec::new();
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let mut settled: Settled = Settled::GoesOn;
+    let outputs: std::ops::Range<u32> = 0..node.outputs().len() as u32;
+    outputs.clone().for_each(|index: u32| end_output_if_over(node, index, reached, &mut dropped));
+    let has_no_handle = || -> bool { lifetime.anchors.load(Ordering::SeqCst) == 0 };
     {
+        let may_be_over: bool = lifetime.lives_by_handles_alone() && has_no_handle() && !has_ended(lifetime);
+        // A handle that met the mark of a look waits for it here.
+        let mut look: Option<Look> = (may_be_over || look::is_marked(lifetime)).then(Look::begin);
+        let is_over: bool =
+            may_be_over && look.as_mut().is_some_and(|look: &mut Look| !look.finds_a_handle(node, None));
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        // Cleared before the counts are read: a handle that comes later waits for the lock, and one before is counted.
-        let held_its_parents: bool =
-            lifetime.support_flags.fetch_and(!HOLDS_ITS_PARENTS, Ordering::SeqCst) & HOLDS_ITS_PARENTS != 0;
+        // Set before the handles are read: one that comes later waits for the lock, and one before is counted.
+        lifetime.support_flags.fetch_or(HANDLES_WATCHED, Ordering::SeqCst);
         seq_cst_handshake();
-        let live: bool = is_live(node.as_node());
-        (0..node.outputs().len())
-            .for_each(|index: usize| recount_output(node, &mut sched, index, reached, &mut dropped));
+        let live: bool = is_live(node.as_node(), is_over);
+        // Before the node's own support goes, which one of them may take over.
+        outputs.for_each(|index: u32| recount_output(node, &mut sched, index, reached));
         if node.visible_state().is_ghost() {
             support_as_a_ghost(node.as_node(), &mut sched, live, reached);
         } else if !has_ended(lifetime) {
@@ -107,8 +116,16 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
                 settled = end(node.as_node(), &mut sched, reached);
             }
         }
-        match_held_parents(node.as_node(), held_its_parents, reached);
         match_self_reference(node, &mut change);
+        lifetime.support_flags.fetch_and(!HANDLES_WATCHED, Ordering::SeqCst);
+    }
+    // One that lives by handles alone goes on through the readers that hold its parents too.
+    let holds_no_more: bool = has_ended(lifetime) || (has_no_handle() && !lifetime.lives_by_handles_alone());
+    if holds_no_more && look::is_marked(lifetime) {
+        if let Some(parents) = node.lock_parents() {
+            reached.extend(parents.iter().flatten().cloned());
+        }
+        look::forget(lifetime);
     }
     change.finish(node.as_node());
     told_of_the_mark.into_iter().for_each(Waker::wake);
@@ -118,22 +135,6 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
         Settled::EndsLater => ending::settle_at_rest(node),
         Settled::EndedAtRest => writes_no_more(node.as_node()),
         Settled::Ended => ending::stop(node),
-    }
-}
-
-/// Has `node`'s parents count it among their held readers while it is held itself, which they did if `counted`; under its
-/// scheduling lock, as whoever takes the list of its parents is.
-fn match_held_parents(node: &dyn AnyNode, counted: bool, reached: &mut Vec<NodeRef>) {
-    let lifetime: &Lifetime = node.lifetime();
-    let holds: bool = !node.visible_state().is_ghost() && !has_ended(lifetime) && lifetime.is_held_by_handles();
-    if holds {
-        lifetime.support_flags.fetch_or(HOLDS_ITS_PARENTS, Ordering::SeqCst);
-    }
-    if holds != counted
-        && let Some(parents) = node.lock_parents()
-    {
-        let parents: &[NodeRef] = parents.as_deref().unwrap_or_default();
-        count_held_reader(node, parents, if holds { 1 } else { -1 }, reached);
     }
 }
 

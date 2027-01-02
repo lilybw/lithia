@@ -18,7 +18,7 @@ use crate::engine::lifetime::support::counts::{
 };
 use crate::engine::lifetime::support::edges::{count_creation_edge, count_parent_edge, creation_lost, writes_no_more};
 use crate::engine::lifetime::support::flags::{
-    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, HOLDS_ITS_PARENTS, LAST_EMISSION_OUT, SUPPORTED,
+    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
 };
 use crate::expand::options::DefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
@@ -157,7 +157,12 @@ fn a_node_is_live_by_an_anchor_or_by_an_edge_unless_it_is_scoped_or_blocked() {
     ];
     for (anchors, edges, blocked, scoped, live) in cases {
         counted(n.as_node(), anchors, edges, blocked, scoped, 0);
-        assert_eq!(is_live(n.as_node()), live, "{anchors} anchors, {edges} edges, {blocked} blocked, scoped {scoped}");
+        let is_over: bool = scoped && anchors == 0;
+        assert_eq!(
+            is_live(n.as_node(), is_over),
+            live,
+            "{anchors} anchors, {edges} edges, {blocked} blocked, scoped {scoped}"
+        );
     }
     before.restore(n.as_node());
     n.lifetime().scoped.store(false, Ordering::SeqCst);
@@ -176,15 +181,15 @@ fn a_ghost_is_reached_by_no_support_but_that_of_its_writers() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     counted(n.as_node(), 1, 1, 0, false, 0);
-    assert!(is_live(n.as_node()));
+    assert!(is_live(n.as_node(), false));
     become_ghost(&n);
-    assert!(!is_live(n.as_node()));
+    assert!(!is_live(n.as_node(), false));
     // Scoped, blocked and with no other edge: a node that may write it counts all the same.
     counted(n.as_node(), 1, 0, 1, true, 0);
     n.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).supporting = 1;
-    assert!(is_live(n.as_node()));
+    assert!(is_live(n.as_node(), false));
     *n.lifetime().writing_nodes.lock() = None;
-    assert!(!is_live(n.as_node()));
+    assert!(!is_live(n.as_node(), false));
     n.lifetime().scoped.store(false, Ordering::SeqCst);
 }
 
@@ -241,15 +246,20 @@ fn a_ghosts_living_output_supports_its_readers_while_it_is_held_itself() {
     settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (1, 0));
     own.anchors.store(0, Ordering::SeqCst);
-    own.held_readers.store(1, Ordering::SeqCst);
     settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (0, 0));
-    own.held_readers.store(0, Ordering::SeqCst);
+    let handles_of_readers = |count: usize| {
+        for reader in [&of_output, &later] {
+            reader.node.erased().lifetime().anchors.store(count, Ordering::SeqCst);
+        }
+    };
+    handles_of_readers(0);
     settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (0, 1));
     own.anchors.store(1, Ordering::SeqCst);
     settle_one(&h, &mut Vec::new());
     assert_eq!((edges(&of_output), blocked(&of_output)), (1, 1));
+    handles_of_readers(1);
 }
 
 #[test]
@@ -284,8 +294,7 @@ fn a_node_ends_once_nothing_holds_it_and_an_anchor_brings_none_back() {
         settle_one(&n, &mut Vec::new());
         assert_eq!(flags_of(n.lifetime()), settled, "flags {flags}, {edges} edges");
     }
-    let held: u32 = SUPPORTED | HOLDS_ITS_PARENTS;
-    for (flags, held) in [(SUPPORTED, held), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, held), (0, 0)] {
+    for (flags, held) in [(SUPPORTED, SUPPORTED), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, SUPPORTED), (0, 0)] {
         counted(n.as_node(), 0, 0, 0, false, flags);
         add_anchors(n.lifetime(), 2, || n.clone());
         assert_eq!(flags_of(n.lifetime()), held, "flags {flags}");

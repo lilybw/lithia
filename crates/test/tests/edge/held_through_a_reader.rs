@@ -5,7 +5,7 @@
 
 use std::any::Any;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Mutex, OnceLock};
 
 use lithia::{DerivedHandle, SourceHandle, dispose, node};
 use lithia_test::until;
@@ -162,6 +162,8 @@ async fn a_clock_ends_as_its_held_reader_is_disposed_of() {
     let ticks: Ticks = Ticks::new();
     let clock: SourceHandle<u32> = ticks.clock().scoped();
     let total: DerivedHandle<u32> = node!(|clock| *clock.get());
+    // It reads the clock, and keeps it in memory by that, but holds nothing.
+    node!(|clock| drop(clock.get()));
     drop(clock);
     ticks.go_on().await;
     dispose(&total);
@@ -303,22 +305,19 @@ async fn what_a_run_writes_after_its_node_was_disposed_of_reaches_the_effect_on_
 /// parent's run ends and a handle stays on the node (spec §10.4, §11.4).
 #[lithia::test]
 async fn a_body_that_disposes_of_its_own_node_lets_go_of_what_it_writes_as_it_returns() {
-    let (own, on_total): (Arc<Mutex<Option<DerivedHandle<()>>>>, Arc<()>) = (Arc::default(), Arc::default());
-    let (finds_own, captured): (Arc<Mutex<Option<DerivedHandle<()>>>>, Arc<()>) = (own.clone(), on_total.clone());
+    let (own, on_total): (Arc<OnceLock<DerivedHandle<()>>>, Arc<()>) = Default::default();
+    let (finds_own, captured): (Arc<OnceLock<DerivedHandle<()>>>, Arc<()>) = (own.clone(), on_total.clone());
     let total: SourceHandle<u32> = node!(1);
-    node!(|total| {
-        let _: (&Arc<()>, u32) = (&captured, *total.get());
-    });
+    node!(|total| drop((captured.clone(), total.get())));
     let source: SourceHandle<u32> = node!(0);
     let doubled: DerivedHandle<u32> = node!(|source| *source.get() * 2);
     let save: DerivedHandle<()> = node!(|doubled| {
         total.set(*doubled.get());
-        let own: Option<DerivedHandle<()>> = finds_own.lock().unwrap().clone();
-        own.iter().for_each(dispose);
+        finds_own.get().into_iter().for_each(dispose);
     });
     drop((captured, total));
     lithia::flush().await;
-    *own.lock().unwrap() = Some(save);
+    own.set(save).unwrap();
     source.set(1);
     until(|| Arc::strong_count(&on_total) == 1).await;
 }

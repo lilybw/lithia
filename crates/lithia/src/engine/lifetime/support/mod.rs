@@ -6,6 +6,7 @@
 
 pub(crate) mod counts;
 pub(crate) mod edges;
+pub(crate) mod look;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +25,8 @@ pub(crate) mod flags {
     pub(crate) const LAST_EMISSION_OUT: u32 = 16;
     /// Its edge count includes one of its own: an async source, made outside any body, until its block ends (spec §10.1).
     pub(crate) const CHANGES_ITSELF: u32 = 32;
-    /// It is held, by a handle or through a reader, and its parents count it among their held readers (spec §10.2). Clear while
-    /// that is looked at: a handle that finds it so settles the node, which waits for the lock.
-    pub(crate) const HOLDS_ITS_PARENTS: u32 = 64;
+    /// Its handles are being read to decide whether it ends: one that finds it so settles the node, which waits for its lock.
+    pub(crate) const HANDLES_WATCHED: u32 = 64;
+    /// A look for a handle went through it, so a node above may live by its handles; changed by one look at a time (spec §10.2).
+    pub(crate) const LOOKED_THROUGH: u32 = 128;
 }

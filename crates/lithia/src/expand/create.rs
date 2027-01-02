@@ -155,7 +155,7 @@ where
         visible_state: VisibleState::new(pending, stamps),
         scheduling: Scheduling::new(has_body, Body::RUN_AT_CREATION),
         // Its handle anchors it until `node!` returns.
-        lifetime: Lifetime::new(created, support::flags::SUPPORTED | support::flags::HOLDS_ITS_PARENTS),
+        lifetime: Lifetime::new(created, support::flags::SUPPORTED),
         body: Body::new(value, code, options.equals),
         inputs: OptionalPart::made(|| InputEdges {
             parents: Mutex::new(Some(owned)),

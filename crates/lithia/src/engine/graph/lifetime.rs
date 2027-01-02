@@ -24,8 +24,6 @@ pub(crate) struct Lifetime {
     pub(crate) support: Mutex<Option<NodeRef>>,
     /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
     pub(crate) support_edges: AtomicU64,
-    /// The edges into it of readers that are held, by a handle or through a reader of theirs (spec §10.2).
-    pub(crate) held_readers: AtomicU64,
     /// Parents that block the node, having ended: scoped or blocked (spec §10.2); signed.
     pub(crate) blocking_parents: AtomicU64,
     /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks.
@@ -62,8 +60,6 @@ pub(crate) struct WritingNodes {
 pub(crate) struct OutputLifetime {
     /// Outside handles that anchor the host-node through this output, or once that is disposed, the output alone.
     pub(crate) anchors: AtomicUsize,
-    /// The edges into it of readers that are held, which its host-node counts too.
-    pub(crate) held_readers: AtomicU64,
     /// Set by `.scoped()`: it ends, and its readers with it, once neither a handle nor a held reader has it.
     pub(crate) scoped: AtomicBool,
     /// Whether it blocks its readers, scoped and over, for good; changed under the host-node's scheduling lock.
@@ -94,7 +90,6 @@ impl Lifetime {
             captured: AtomicUsize::new(0),
             support: Mutex::new(None),
             support_edges: AtomicU64::new(0),
-            held_readers: AtomicU64::new(0),
             blocking_parents: AtomicU64::new(0),
             support_flags: AtomicU32::new(flags),
             scoped: AtomicBool::new(false),
@@ -105,11 +100,6 @@ impl Lifetime {
             loads_landing: AtomicU32::new(0),
             constant: AtomicBool::new(false),
         }
-    }
-
-    /// Whether a handle holds the node, its own or that of a node that reads it, directly or through others.
-    pub(crate) fn is_held_by_handles(&self) -> bool {
-        self.anchors.load(Ordering::SeqCst) > 0 || self.held_readers.load(Ordering::SeqCst) > 0
     }
 
     /// Whether handles alone keep the node: it is scoped, or its maker's next run replaced it (spec §10.1, §10.2).

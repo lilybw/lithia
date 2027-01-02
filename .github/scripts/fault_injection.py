@@ -176,17 +176,41 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     ),
     FaultInjectionTest(
         "H2", "A scoped node held by its own handles alone, not by those of what reads it (spec §10.2)",
-        "crates/lithia/src/engine/graph/lifetime.rs",
-        "        self.anchors.load(Ordering::SeqCst) > 0 || self.held_readers.load(Ordering::SeqCst) > 0\n",
-        "        self.anchors.load(Ordering::SeqCst) > 0\n",
+        "crates/lithia/src/engine/lifetime/support/look.rs",
+        "            if reader.lifetime().anchors.load(Ordering::SeqCst) > 0 {\n",
+        "            if false && reader.lifetime().anchors.load(Ordering::SeqCst) > 0 {\n",
         "edge", "a_clock_goes_on_while_it_or_what_reads_it_is_held",
     ),
     FaultInjectionTest(
-        "H3", "A held node that becomes a constant still counted by what it read, so a scoped one never ends (spec §10.2)",
-        "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "            count_held_reader(node, &parents, -1, &mut let_go_of);\n",
-        "            let _ = &mut let_go_of;\n",
-        "edge", "a_held_constant_holds_nothing_it_read",
+        "H3", "A node whose last handle goes leaving alone what it read, so a scoped node above that it held never ends "
+        "(spec §10.2)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "    if holds_no_more && look::is_marked(lifetime) {\n",
+        "    if false && holds_no_more && look::is_marked(lifetime) {\n",
+        "edge", "a_clock_goes_on_while_it_or_what_reads_it_is_held",
+    ),
+    FaultInjectionTest(
+        "H6", "A handle that meets a look's mark not waiting for it, so a scoped node that it holds ends (spec §11.4 step 1)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "(SUPPORTED | HANDLES_WATCHED | LOOKED_THROUGH |",
+        "(SUPPORTED | HANDLES_WATCHED |",
+        "loom", "two_handles_come_on_a_reader_as_the_scoped_node_it_reads_loses_its_last",
+    ),
+    FaultInjectionTest(
+        "H7", "A new reader of a node a look went through not waiting for it, so what the reader's handle holds ends (spec "
+        "§11.4 step 1)",
+        "crates/lithia/src/engine/protocol/link.rs",
+        "    look::wait_for_one_through(parents);\n",
+        "",
+        "loom", "a_reader_of_a_scoped_node_is_made_and_held_as_its_last_handle_goes",
+    ),
+    FaultInjectionTest(
+        "H8", "A handle that comes between the count that ends a node and that end counted, and not waiting, so the node ends "
+        "under it (spec §10.1)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "        lifetime.support_flags.fetch_or(HANDLES_WATCHED, Ordering::SeqCst);\n",
+        "",
+        "loom", "a_handle_that_comes_as_the_last_goes_lets_a_node_at_work_emit_again",
     ),
     FaultInjectionTest(
         "H4", "A node that has ended taking what is written to it (spec §10.1)",
@@ -1435,8 +1459,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "G85", "An output held by its own handle supporting nothing once its host-node is disposed of (spec §10.4)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "    let supports: bool = has_a_handle && host",
-        "    let supports: bool = false && has_a_handle && host",
+        "    let supports: bool = lifetime.anchors",
+        "    let supports: bool = false && lifetime.anchors",
         "lib", "a_ghosts_living_output_supports_its_readers_while_it_is_held_itself",
     ),
     FaultInjectionTest(
