@@ -405,38 +405,6 @@ fn a_handle_that_comes_as_the_last_goes_holds_what_the_node_reads() {
     });
 }
 
-/// Two handles come on a reader, one of them on the thread that lets go of the last on the scoped node read through another:
-/// that one goes on, though the other handle came first and is on its way still (spec §10.2, §11.4 step 1).
-#[test]
-fn two_handles_come_on_a_reader_as_the_scoped_node_it_reads_loses_its_last() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let seen: Notes = Notes::default();
-        let (rates, price, reader): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
-            let rates: SourceHandle<u32> = node!(1);
-            let price: DerivedHandle<u32> = node!(|rates| *rates.get()).scoped();
-            let between: DerivedHandle<u32> = node!(|price| *price.get());
-            let sees: Notes = seen.clone();
-            let reader: DerivedHandle<()> = node!(|between| sees.lock().unwrap().push(*between.get()));
-            (rates, price, reader)
-        });
-        scope.flush();
-        // Neither holds anything until it is cloned.
-        let [first, second]: [lithia::StateReader; 2] = [reader.node.state(), reader.node.state()];
-        drop(reader);
-        let comes: loom::thread::JoinHandle<lithia::StateReader> = loom::thread::spawn(move || first.clone());
-        let kept: lithia::StateReader = second.clone();
-        drop(price);
-        let came: lithia::StateReader = comes.join().unwrap();
-        scope.batch(|| rates.set(2));
-        scope.flush();
-        assert_eq!(all(&seen), [1, 2]);
-        drop((kept, came, second, rates));
-        scope.flush();
-        assert_eq!(scope.live(), 0);
-    });
-}
-
 /// Who holds a scoped node through one of its readers moves to another, on which a handle is coming already, as the last on
 /// the node itself goes: it was held throughout, and goes on (spec §10.2, §11.4 step 1).
 #[test]

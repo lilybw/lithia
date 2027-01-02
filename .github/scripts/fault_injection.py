@@ -193,7 +193,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/lifetime/support/counts.rs",
         "(SUPPORTED | HANDLES_WATCHED | LOOKED_THROUGH |",
         "(SUPPORTED | HANDLES_WATCHED |",
-        "loom", "two_handles_come_on_a_reader_as_the_scoped_node_it_reads_loses_its_last",
+        "loom", "a_handle_moves_from_one_reader_of_a_scoped_node_to_another_as_its_last_goes",
     ),
     FaultInjectionTest(
         "H7", "A new reader of a node a look went through not waiting for it, so what the reader's handle holds ends (spec "
