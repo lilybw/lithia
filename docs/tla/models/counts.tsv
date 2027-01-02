@@ -12,7 +12,7 @@ MCAsyncChain/25	15317	25	quick
 MCBinding	322	44	quick
 MCBlock	6433	43	ci
 MCBlock/30	3827	30	quick
-MCClockReplaced	31694	23	ci
+MCClockReplaced	31694	23	quick
 MCCreate	56240	51	ci
 MCCreate/25	9542	25	quick
 MCCreateFramed	20065	45	ci
@@ -265,4 +265,3 @@ MCWrittenAsReplaced	57230	30	ci
 MCWrittenAsReplaced/14	13512	14	quick
 MCWrittenAsScoped	60965	21	ci
 MCWrittenAsScoped/10	24924	10	quick
-MCWrittenAsScoped/13	48908	13	quick

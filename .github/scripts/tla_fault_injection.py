@@ -712,7 +712,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L44", "What a maker that is gone leaves behind is settled", "Lifetimes.tla",
         r"SettleLeft(S) == {<<m, 0>> : m \in S}", r"SettleLeft(S) == {}",
-        "MCLastMaker", "SupportHolds",
+        "MCLastMaker", "CancelledRunStops",
     ),
     SpecFaultInjectionTest(
         "L45", "A node at work is kept for its last emission", "Lifetimes.tla",

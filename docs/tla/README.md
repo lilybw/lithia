@@ -1081,7 +1081,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | A handle stops at no node on its last emission (L40) | `MCLastChain` | `HeldIsSupported` |
 | A fall ends its node by the count it reads then, not by the crossing that began it (L41) | `MCTakenAsItEnds` | `EndsUnreached` |
 | A node ends once, whatever settles it after (L43) | `MCDisposal` | `CountsMatch` |
-| What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `SupportHolds` |
+| What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `CancelledRunStops` |
 | A node at work is kept for its last emission (L45) | `MCLastChain` | `WorkIsNotCutShort` |
 | Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `Acyclic` |
 | An emission is not the last while another run or load may still bring one (L47) | `MCLastRun` | `LastRunStarts` |
@@ -1514,7 +1514,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as FI tests in
 [`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 129 of
-the 162 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
+the 160 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
 quick` runs each against the quick tier. That tier misses S5 and S35, an absorbed change that joins a handover, which
 `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states. Each row's depth is the shallowest tried that
 catches its model's first rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. `docs/VERIFICATION.md` gives
