@@ -174,3 +174,37 @@ async fn case_cu_an_emit_writes_the_node_of_the_body_it_is_written_in() {
     assert!(error.message.contains(&format!("written in the body at {}", carried.node.site())), "{}", error.message);
     assert!(error.message.contains("ran inside the body at"), "{}", error.message);
 }
+
+/// Case CW: futures of one emit whose values are there at once reach a reader of both in one run, and one that isn't
+/// ready is `Pending` meanwhile and holds neither back (spec §3.6, §7.3).
+#[lithia::test]
+async fn case_cw_values_there_at_once_reach_a_reader_together() {
+    let gate: Arc<Notify> = Arc::default();
+    let opened: Arc<Notify> = gate.clone();
+    let id: SourceHandle<u32> = node!(1);
+    let host = node!(|id| (tens: u32, hundreds: u32, fetched: u32) {
+        let id: u32 = *id.get();
+        let gate: Arc<Notify> = gate.clone();
+        emit {
+            fetched: async move {
+                gate.notified().await;
+                id * 1000
+            },
+            tens: async move { id * 10 },
+            hundreds: async move { id * 100 },
+        };
+    });
+    let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+    let pairs: Arc<Mutex<Vec<(u32, u32)>>> = seen.clone();
+    let _reader: DerivedHandle<()> = node!(|host.tens, host.hundreds| {
+        pairs.lock().unwrap().push((*host.tens.get(), *host.hundreds.get()));
+    });
+    lithia::flush().await;
+    id.set(2);
+    lithia::flush().await;
+    assert_eq!(*seen.lock().unwrap(), [(10, 100), (20, 200)]); // one run for both, each time
+    assert_eq!((*host.fetched.get(), *host.fetched.node.state().get()), (0, State::Pending));
+    opened.notify_one();
+    lithia::testing::settled(&host).await;
+    assert_eq!((*host.fetched.get(), *host.fetched.node.state().get()), (2000, State::Ready));
+}

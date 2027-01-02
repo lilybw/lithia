@@ -26,6 +26,7 @@ use crate::engine::lifetime::support::flags::{
     BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
 };
 use crate::engine::protocol;
+use crate::engine::run::emit::OwnValueGivenBy;
 use crate::engine::sync::AtomicU32;
 
 /// Both marks of a last emission.
@@ -112,20 +113,22 @@ pub(super) fn wakers_of_its_work(node: &dyn AnyNode, sched: &SchedulingState) ->
     run.into_iter().chain(loads.iter().filter_map(|load: &Arc<Load>| load.waker())).collect()
 }
 
-/// `run` of `node`, locked as `sched`, ended or gave the node a value of its own, through `landing` if a load brought it: marks
-/// that as its last emission if it is, which is returned. The caller, and no other, ends the node once it has delivered it.
+/// A poll for `run` of `node`, locked as `sched`, ended that or gave the node its own value, last by `given_by`, and counts
+/// `landing` loads as landing: marks that as the node's last emission if it is, which is returned, for the caller to end it.
 pub(crate) fn note_emission(
     node: &dyn AnyNode,
     sched: &SchedulingState,
     run: Option<RunId>,
-    landing: Option<&Arc<Load>>,
+    given_by: Option<&OwnValueGivenBy>,
+    landing: u32,
 ) -> bool {
+    let gave: Option<&Arc<Load>> = if let Some(OwnValueGivenBy::Load(load)) = given_by { Some(load) } else { None };
     // Neither a load nor a run of the node is under way, or due, beside the one that emitted.
     let is_beside_another: bool = sched.run_slot().is_some_and(|in_flight: &RunSlot| Some(in_flight.id) != run);
     is_marked(node.lifetime())
         && !is_beside_another
         && !sched.next_run_is_due(node)
-        && !sched.awaits_a_load(node, landing)
+        && !sched.awaits_a_load(node, gave, landing)
         && mark_last_emission_out(node.lifetime())
 }
 

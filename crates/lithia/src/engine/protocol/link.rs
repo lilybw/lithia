@@ -14,7 +14,7 @@ use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::graph::scheduling::entries::OpenEntry;
-use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedPropagationWindow};
+use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
@@ -145,14 +145,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
                 if let Some(slot) = &runs.run_in_flight {
                     list.extend(slot.served.iter().filter(owed).map(|s: &ServedPropagationWindow| s.window.clone()));
                 }
-                let waiting = runs.first_polls_due.as_deref().into_iter().flat_map(|due: &FirstPollsDue| &due.served);
-                list.extend(
-                    runs.handover
-                        .iter()
-                        .chain(waiting)
-                        .filter(owed)
-                        .map(|s: &ServedPropagationWindow| s.window.clone()),
-                );
+                list.extend(runs.handover.iter().filter(owed).map(|s: &ServedPropagationWindow| s.window.clone()));
             }
             list
         };

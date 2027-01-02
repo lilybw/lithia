@@ -329,7 +329,7 @@ async fn the_outputs_of_a_disposed_host_node_go_on() {
     assert_eq!((*reader.get(), *host.node.state().get()), (3, State::Ghost), "a disposed body ran");
 }
 
-/// A load its block handed to an output is the output's own, though the host-node goes before it was first polled.
+/// A load its block handed to an output is the output's own, though the host-node goes before its first step.
 #[lithia::test]
 async fn a_host_node_disposed_of_at_once_leaves_its_outputs_their_loads() {
     let dropped: Arc<AtomicBool> = Arc::default();

@@ -10,7 +10,6 @@ use crate::engine::graph::node::{AnyNode, Node, NodeRef, Parents};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::SchedulingState;
-use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedList};
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
@@ -71,9 +70,7 @@ fn end_scheduling(sched: &mut SchedulingState) -> EndedScheduling {
                 tokens.add(served.window, served.tokens);
             }
         }
-        let waiting: ServedList =
-            runs.first_polls_due.take().map(|due: Box<FirstPollsDue>| due.served).unwrap_or_default();
-        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting) {
+        for served in std::mem::take(&mut runs.handover) {
             tokens.add(served.window, served.tokens);
         }
     }

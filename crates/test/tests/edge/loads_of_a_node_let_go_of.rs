@@ -119,10 +119,10 @@ async fn a_node_ends_as_the_load_under_way_lands() {
     }
 }
 
-/// A node let go of, written and reached again while its load is in its first poll runs on the write once, and that
+/// A node let go of, written and reached again while its load takes its first step runs on the write once, and that
 /// run's load takes the place of the one polled (spec §3.7 rule 5, §10.1).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
-async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
+async fn a_node_reached_again_during_its_loads_first_step_runs_once_more() {
     let (polled, is_polled): (Sender<()>, Receiver<()>) = channel();
     let (lets_on, let_on): (Sender<()>, Receiver<()>) = channel();
     let first: Mutex<Option<(Sender<()>, Receiver<()>)>> = Mutex::new(Some((polled, let_on)));
@@ -139,16 +139,12 @@ async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
     tokio::task::yield_now().await; // delivers its creation
     is_polled.recv().unwrap();
     output.let_go();
-    // In a scope of its own: this one's stays open during the first poll.
+    // In a scope of its own, which delivers the write at once.
     let written: SourceHandle<u32> = output.input.clone();
-    let writes = async move {
-        written.set(2);
-        lithia::flush().await;
-    };
-    tokio::spawn(writes).await.unwrap();
+    tokio::spawn(async move { written.set(2) }).await.unwrap();
     let kept: StateReader = output.state.clone();
-    until(|| output.noted().contains(&"run 2".to_owned())).await;
     lets_on.send(()).unwrap();
+    until(|| output.noted().contains(&"run 2".to_owned())).await;
     lithia::flush().await;
     until(|| *kept.get() == State::Ready).await;
     assert_eq!(*output.values.next().await.unwrap(), 2);

@@ -9,6 +9,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use smallvec::SmallVec;
+
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::async_block::BlockHeldInPlace;
@@ -82,19 +84,45 @@ struct DirectedEmits {
     polled: PolledEmits,
 }
 
+/// What gave a node its own value.
+pub(crate) enum OwnValueGivenBy {
+    /// The code of its body, by an emit or as it returned.
+    Body,
+    /// The load, or its code, by an emit.
+    Load(Arc<Load>),
+}
+
 /// What one poll or call of a body emitted.
 #[derive(Default)]
 pub(crate) struct PolledEmits {
     /// Whether it emitted at all, whether or not a value changed (spec §7.3 item 4).
     pub(crate) emitted: bool,
-    /// Whether it emitted its node's own value, whether or not that changed.
-    pub(crate) own_value: bool,
+    /// What gave its node's own value last, whether or not that changed; none if nothing did.
+    pub(crate) own_value: Option<OwnValueGivenBy>,
     /// The newest stamp its emits took, or none.
     pub(crate) newest: Stamp,
-    /// The values it handed over, whose tasks start once the poll has ended (spec §3.6).
+    /// The values it handed over, which take their first step once the poll has ended (spec §3.6).
     pub(crate) loads: Vec<UnstartedLoad>,
-    /// The tasks of loads that waited for one whose code emitted here, to start once the poll has ended.
-    pub(crate) next: Vec<LoadTask>,
+    /// The tasks of loads that waited for one that gave its value here: they take their first step then too.
+    pub(crate) next: SmallVec<[Box<LoadTask>; 1]>,
+}
+
+impl PolledEmits {
+    /// Adds what a write made in the poll did.
+    pub(crate) fn take_in(&mut self, written: Written) {
+        self.newest = self.newest.max(written.landed.unwrap_or_default());
+        self.next.extend(written.next);
+    }
+
+    /// Adds what the code of a load emitted as it took its first step in the poll.
+    pub(crate) fn append(&mut self, more: PolledEmits) {
+        let PolledEmits { emitted, own_value, newest, loads, next }: PolledEmits = more;
+        self.emitted |= emitted;
+        self.own_value = own_value.or(self.own_value.take());
+        self.newest = self.newest.max(newest);
+        self.loads.extend(loads);
+        self.next.extend(next);
+    }
 }
 
 crate::engine::sync::thread_local! {
@@ -222,13 +250,13 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
         EmitTarget::Run { node, run, load } => {
-            with_innermost(|body: &mut DirectedEmits| body.polled.own_value |= output.is_none());
+            if output.is_none() {
+                let given_by: OwnValueGivenBy = load.clone().map_or(OwnValueGivenBy::Body, OwnValueGivenBy::Load);
+                with_innermost(|body: &mut DirectedEmits| body.polled.own_value = Some(given_by));
+            }
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, load.as_ref(), output), output };
-            if let Some(Written { landed, next, .. }) = write_value(&node, &write, value) {
-                with_innermost(|body: &mut DirectedEmits| {
-                    body.polled.newest = body.polled.newest.max(landed.unwrap_or_default());
-                    body.polled.next.extend(next.map(|task: Box<LoadTask>| *task));
-                });
+            if let Some(written) = write_value(&node, &write, value) {
+                with_innermost(|body: &mut DirectedEmits| body.polled.take_in(written));
             }
         }
         // Before the node exists, so no reader can see it yet and no stamp is due.

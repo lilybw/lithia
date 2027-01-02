@@ -27,7 +27,6 @@ use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, last_item, support};
-use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::load::UnstartedLoad;
@@ -193,7 +192,7 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     let came = |block: &AsyncBlock<K>| block.a_newer_block_came(node.as_node(), &given_again, gives_its_own);
     let ended: DroppedLoads = block.map(came).unwrap_or_default();
     let own_load_ended: bool = !ended.is_empty();
-    let_go_of(ended);
+    ended.wake();
     adopt_comparator(node, equals);
     // What the block emitted before a load given already stood in for what that load gives.
     let mut own: Option<K> = emitted;
@@ -266,7 +265,7 @@ fn replace_body<Body: BodyPart>(
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
     }
-    let_go_of(dropped);
+    dropped.wake();
     if let Some(old) = old.stop() {
         drops::drop_later(old, node.as_node().identity().runtime());
     }
@@ -296,14 +295,6 @@ fn disposed_parents(node: &dyn AnyNode) -> SmallVec<[NodeId; 1]> {
         node.edges().iter().filter(is_disposed).map(id).collect()
     };
     list.iter().flatten().flat_map(disposed_of).collect()
-}
-
-/// Ends the loads that a refresh `dropped`, with no lock held: what comes in their place runs once the creator's poll is
-/// delivered, in that poll's windows alone, as after a stopped run.
-fn let_go_of(mut dropped: DroppedLoads) {
-    let held: HeldWindows = dropped.take_windows();
-    dropped.wake();
-    held.let_go().close();
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.

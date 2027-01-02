@@ -385,6 +385,8 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 12 | The warning on a memo that support keeps running though nothing reads it is gone: a node need not be read by anything, and nodes that pile up are still told by the growth warning | maintainer |
 | 7.2, 12 | A `batches: WHOLE` node waits until every batch on its way has reached it whole, however long that takes: under input that never pauses it does not run until the input pauses. It ran anyway after 64 had become ready, and warned | maintainer |
 | 11.3 | Fixed: `load` and `try_load` on a plain source from a thread outside its runtime panicked where its value drops without user code, as a `u32`'s, and ran where it may not, as a `Vec<String>`'s: every node now takes the runtime it is made in | review |
+| 3.6, 7.3, 7.6, 13 | A run takes the first step of each future it was handed, before it delivers, so values there at once reach a child together (Case CW). Two futures of one body that block in their first step block one after another, and one that isn't ready is polled twice as it starts | design review |
+| 8, 10.1 | Fixed: an async block that ended just as a write overtook it kept the nodes it had created until its node went | loom models |
 | 7.2, 11.3 | Fixed: many writes in a row while a run was at work took time with the square of their number, in release builds too (40,000 took 14 s), and so did a `batches: WHOLE` node waiting under lasting input. A run's propagation windows are kept in window order and found by binary search, so a run serving several takes the oldest one's scope; debug builds check the scheduling invariants only in lithia's own tests and with `test-util` | measurement |
 
 ## 0.4.0

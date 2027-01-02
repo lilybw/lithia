@@ -10,12 +10,9 @@ use std::sync::atomic::Ordering;
 use crate::Failure;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
-use crate::engine::graph::load::{
-    AwaitedLoads, AwaitedLoadsSlot, DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, TaskTakenIn,
-};
+use crate::engine::graph::load::{AwaitedLoads, AwaitedLoadsSlot, DroppedLoads, Load, LoadGave, LoadOwner, LoadStep};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
-use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::load::LoadTask;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, Mutex, MutexGuard};
 
@@ -167,15 +164,15 @@ impl VisibleState {
     }
 
     /// Its parents or its host-node fail it no more: it shows what it does by itself (spec §9.2), `Pending` for a load only
-    /// once its first poll left it awaited, whatever was shown before the failure (spec §7.6).
+    /// once its first step left it awaited, whatever was shown before the failure (spec §7.6).
     #[inline]
     pub(crate) fn inherit_no_more(&self) {
         if !self.inherits_a_failure() {
             return;
         }
         let awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let unpolled: bool = awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due);
-        let ended: u32 = phase::INHERITS_A_FAILURE | if unpolled { phase::STABILIZED_PENDING } else { 0 };
+        let first_step_is_due: bool = awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due);
+        let ended: u32 = phase::INHERITS_A_FAILURE | if first_step_is_due { phase::STABILIZED_PENDING } else { 0 };
         let previous: Option<Arc<Failure>> = self.inherited_failure.update(|record: &mut Option<Arc<Failure>>| {
             self.clear_bits(ended);
             record.take()
@@ -196,7 +193,7 @@ impl VisibleState {
     #[inline]
     pub(crate) fn body_begins(&self) {
         if self.inherits_a_failure() {
-            // Its first poll says whether it is `Pending` (spec §7.6).
+            // The run's first poll says whether the node is `Pending` (spec §7.6).
             self.clear_bits(phase::STABILIZED_PENDING);
             self.inherit_no_more();
         }
@@ -287,16 +284,11 @@ impl VisibleState {
         }
     }
 
-    /// Takes in the task of a load handed over, to start unless the load waits for another or was dropped. A task given
-    /// back drops with the lock of the loads released, as it asks for them once more.
-    pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> TaskTakenIn {
+    /// Gives back the task of a load handed over, to take its first step unless the load waits for another or was dropped. A
+    /// dropped one's drops with the lock of the loads released, as it asks for them once more.
+    pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> Result<Box<LoadTask>, Option<Box<LoadTask>>> {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         AwaitedLoads::takes_in(&mut awaited, task)
-    }
-
-    /// Holds `windows` as well while a first poll of what it awaits is due; given back where none is.
-    pub(crate) fn hold(&self, windows: HeldWindows) -> HeldWindows {
-        AwaitedLoads::hold(&mut self.awaited.lock(), windows)
     }
 
     /// Empties `awaited`, whose lock the caller holds; the loads it held.
@@ -414,10 +406,10 @@ impl VisibleState {
         }
     }
 
-    /// As `show_pending`, with the loads locked: a load yet to be polled for the first time says it itself, once it has
-    /// been, as its value may be there at once.
+    /// As `show_pending`, with the loads locked: a load yet to take its first step says it itself, once it has,
+    /// as its value may be there at once.
     fn show_pending_beside(&self, awaited: &AwaitedLoadsSlot) {
-        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {
+        if !awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due) {
             self.stabilize_pending();
         }
     }
@@ -427,16 +419,12 @@ impl VisibleState {
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
     }
 
-    /// Lets the `Pending` of `load`, whose first poll left it awaited, be stabilized unless something dropped it since;
-    /// the windows to deliver that poll into.
-    pub(crate) fn show_pending_for(&self, load: &Arc<Load>) -> HeldWindows {
+    /// Lets the `Pending` of `load`, whose first step left it awaited, be stabilized unless something dropped it since.
+    pub(crate) fn show_pending_for(&self, load: &Arc<Load>) {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let ended: Option<HeldWindows> =
-            awaited.as_deref_mut().and_then(|awaited: &mut AwaitedLoads| awaited.first_poll_ended(load));
-        if ended.is_some() {
+        if awaited.as_deref_mut().is_some_and(|awaited: &mut AwaitedLoads| awaited.first_step_ended(load)) {
             self.stabilize_pending();
         }
-        ended.unwrap_or_default()
     }
 
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
