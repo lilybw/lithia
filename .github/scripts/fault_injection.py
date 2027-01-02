@@ -217,7 +217,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/lifetime/ending.rs",
         "        && !sched.awaits_a_load(node, gave, landing)\n",
         "",
-        "edge", "what_a_block_that_nobody_holds_made_lives_on",
+        "edge", "a_node_awaits_the_load_its_body_hands_over_after_an_emit",
     ),
     FaultInjectionTest(
         "M3", "A last emission acted on by whoever finds it out, so that its node ends before it is delivered (spec "
