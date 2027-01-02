@@ -18,8 +18,6 @@ pub(crate) struct Lifetime {
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
-    /// Handles that bodies captured, which reach the node.
-    pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,
     /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
@@ -87,7 +85,6 @@ impl Lifetime {
             #[cfg(feature = "test-util")]
             counted: AtomicBool::new(true),
             anchors: AtomicUsize::new(1),
-            captured: AtomicUsize::new(0),
             support: Mutex::new(None),
             support_edges: AtomicU64::new(0),
             blocking_parents: AtomicU64::new(0),

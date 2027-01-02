@@ -124,11 +124,7 @@ pub(crate) fn drop_outside<P: Held>(held: &P) {
 
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
 pub(crate) fn count_new_handle<P: Held>(node: &P, writes: bool) -> bool {
-    if capture::capture(writes, || node.handle().node) {
-        node.as_node().lifetime().captured.fetch_add(1, Ordering::SeqCst);
-        return true;
-    }
-    anchor_outside(node, writes)
+    capture::capture(writes, || node.handle().node) || anchor_outside(node, writes)
 }
 
 /// Counts an outside handle, which anchors its node unless it only reads a plain source node; returns false.
@@ -151,35 +147,24 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: boo
     if !capture::capture(writes, || node.handle().node) {
         return;
     }
-    if count.count.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let handle: NodeHandle = node.handle();
-    node.as_node().lifetime().captured.fetch_add(1, Ordering::SeqCst);
-    let lease: SharedLease = capture::lease();
-    lease.take(handle.clone(), anchoring);
-    let _ = count.lease.set(lease);
-    if anchoring {
-        capture::moved(handle);
+    if !count.count.swap(true, Ordering::Relaxed) && anchoring {
+        let lease: SharedLease = capture::lease();
+        lease.take(node.handle());
+        let _ = count.lease.set(lease);
+        capture::moved(node.handle());
     }
 }
 
 /// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1).
 pub(crate) fn count_dropped_handle<P: Held>(node: &P, count: &HandleAnchoring, anchoring: bool) {
-    if count.count.load(Ordering::Relaxed) {
-        let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(&node.handle()));
-        if !ended {
-            let before: usize = node.as_node().lifetime().captured.fetch_sub(1, Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
-            return;
-        }
-    }
-    if anchoring {
+    let captured: bool = count.count.load(Ordering::Relaxed)
+        && count.lease.get().is_none_or(|lease: &SharedLease| lease.release(&node.handle()));
+    if anchoring && !captured {
         drop_outside(node);
     }
 }
 
-/// The handles one `move` body took over, by node and output. A one-shot block ends its lease when it is
+/// The anchoring handles one `move` body took over, by node and output. A one-shot block ends its lease when it is
 /// dropped: the handles it moved out and that live on count as outside handles from then on.
 pub(crate) struct Lease(Mutex<LeaseState>);
 
@@ -191,7 +176,6 @@ struct LeaseState {
 /// The live handles of one node, or of one output, under a lease.
 struct LeasedHandles {
     handle: NodeHandle,
-    anchoring: bool,
     count: usize,
 }
 
@@ -208,11 +192,11 @@ impl Lease {
     }
 
     /// Counts one more handle as `handle` under the lease.
-    pub(crate) fn take(&self, handle: NodeHandle, anchoring: bool) {
+    pub(crate) fn take(&self, handle: NodeHandle) {
         let mut guard: MutexGuard<'_, LeaseState> = self.0.lock();
         match guard.held.iter_mut().find(|held: &&mut LeasedHandles| held.is_of(&handle)) {
             Some(held) => held.count += 1,
-            None => guard.held.push(LeasedHandles { handle, anchoring, count: 1 }),
+            None => guard.held.push(LeasedHandles { handle, count: 1 }),
         }
     }
 
@@ -242,15 +226,12 @@ impl Lease {
             let mut guard: MutexGuard<'_, LeaseState> = self.0.lock();
             // Counted before the lease ends, so a leased handle another thread drops as an outside
             // handle afterwards takes off an anchor that is there.
-            for held in guard.held.iter().filter(|held: &&LeasedHandles| held.anchoring) {
+            for held in &guard.held {
                 add_outside(&held.handle, held.count);
             }
             guard.ended = true;
             std::mem::take(&mut guard.held)
         };
-        for LeasedHandles { handle: NodeHandle { node, .. }, count, .. } in ended {
-            let before: usize = node.lifetime().captured.fetch_sub(count, Ordering::SeqCst);
-            debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
-        }
+        drop(ended);
     }
 }

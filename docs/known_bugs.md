@@ -121,7 +121,7 @@ None.
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
   `drain_end`'s `releasing` flag, which differ only while another thread's run ends;
   `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
-  whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
+  whose chain frees without recursion at any depth a test builds; `link`'s `is_gated` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The group
