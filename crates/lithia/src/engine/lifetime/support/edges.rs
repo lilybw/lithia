@@ -15,7 +15,6 @@ use crate::engine::graph::node::{AnyNode, NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
-use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, HOLDS_ITS_PARENTS, SUPPORTED};
@@ -87,12 +86,8 @@ pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
 }
 
 /// The children `node`'s flags count on, once per edge; one to an output or a node disposed counts nothing (spec §10.4).
-pub(super) fn counted_children(node: &dyn AnyNode, sched: &mut SchedulingState) -> impl Iterator<Item = NodeRef> {
-    sched
-        .readers(&SubNodesChanged::Every)
-        .into_iter()
-        .filter(|(_, sub_node): &(NodeRef, SubNode)| !node.sub_node_is_disposed(*sub_node))
-        .map(|(child, _): (NodeRef, SubNode)| child)
+pub(super) fn counted_children(node: &dyn AnyNode, sched: &mut SchedulingState) -> Vec<NodeRef> {
+    sched.readers_where(|sub_node: SubNode| !node.sub_node_is_disposed(sub_node))
 }
 
 /// Takes back what `count_parent_edge` counted on `reader` for one edge to `output` of `parent`, or to `parent` itself,

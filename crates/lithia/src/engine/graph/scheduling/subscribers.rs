@@ -107,23 +107,21 @@ impl Subscribers {
 
     /// The live children in id order, once each; freed and removed ones are pruned in the same walk.
     pub(crate) fn live(&mut self) -> Children {
-        let readers: Readers = self.reading(&SubNodesChanged::Every);
+        let readers: Readers = self.reading(|_: SubNode| true);
         let mut out: Children = readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child).collect();
         out.dedup_by(|next: &mut NodeRef, kept: &mut NodeRef| next.identity().id == kept.identity().id);
         out
     }
 
-    /// The live edges to a sub-node `changed` names, in child id order, each with its child; freed and removed ones
-    /// are pruned (spec §7.6). Sized once from a count of them.
-    pub(crate) fn reading(&mut self, changed: &SubNodesChanged) -> Readers {
+    /// The live edges to a sub-node `reads` picks, in child id order, each with its child; freed and removed ones are
+    /// pruned (spec §7.6). Picked before it is upgraded: a last reference must not drop under the caller's lock.
+    pub(crate) fn reading(&mut self, reads: impl Fn(SubNode) -> bool) -> Readers {
         let mut out: Readers = Readers::new();
         // Counting is a test per entry, cheaper than the doublings a wide fan-out would make.
         let count: usize = self
             .list
             .iter()
-            .filter(|(key, entry): &&(Subscription, Option<WeakNodeRef>)| {
-                entry.is_some() && changed.contains(key.sub_node)
-            })
+            .filter(|(key, entry): &&(Subscription, Option<WeakNodeRef>)| entry.is_some() && reads(key.sub_node))
             .count();
         if count > out.inline_size() {
             out.reserve_exact(count);
@@ -133,7 +131,7 @@ impl Subscribers {
             let Some(child) = entry else {
                 return false;
             };
-            if !changed.contains(key.sub_node) {
+            if !reads(key.sub_node) {
                 return true;
             }
             // A child's edges sit together: one upgrade serves them all.
@@ -163,15 +161,11 @@ impl SchedulingState {
 
     /// The live edges to its sub-nodes that a change of `changed` reaches, in child id order (spec §7.6).
     pub(crate) fn readers(&mut self, changed: &SubNodesChanged) -> Readers {
-        self.subscribers.reading(changed)
+        self.subscribers.reading(|sub_node: SubNode| changed.contains(sub_node))
     }
 
     /// The live edges to its sub-nodes that `reads` picks, each as its reader.
     pub(crate) fn readers_where(&mut self, reads: impl Fn(SubNode) -> bool) -> Vec<NodeRef> {
-        self.readers(&SubNodesChanged::Every)
-            .into_iter()
-            .filter(|(_, sub_node): &(NodeRef, SubNode)| reads(*sub_node))
-            .map(|(reader, _): (NodeRef, SubNode)| reader)
-            .collect()
+        self.subscribers.reading(reads).into_iter().map(|(reader, _): (NodeRef, SubNode)| reader).collect()
     }
 }

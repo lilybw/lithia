@@ -136,7 +136,7 @@ fn a_change_visits_only_the_edges_to_the_sub_nodes_it_changed() {
     assert!(subscribers.remove(d) && ids(&subscribers).contains(&d), "marked, not yet dropped");
     // Visiting prunes a freed child's edges; an edge to an unchanged sub-node is not visited, so it stays;
     // a removed one goes in the same walk.
-    assert!(subscribers.reading(&SubNodesChanged::one(first)).is_empty());
+    assert!(subscribers.reading(|sub_node: SubNode| sub_node == first).is_empty());
     assert_eq!(ids(&subscribers), vec![b, c]);
     assert!(!subscribers.is_empty());
     assert!(subscribers.live().is_empty() && subscribers.is_empty());
@@ -152,7 +152,7 @@ fn a_child_reading_several_sub_nodes_has_an_edge_to_each_and_is_one_child() {
     for sub_node in [SubNode::part_at(2), SubNode::STATE, SubNode::part_at(0)] {
         subscribers.insert(id, sub_node, Arc::downgrade(&strong));
     }
-    let every: Readers = subscribers.reading(&SubNodesChanged::Every);
+    let every: Readers = subscribers.reading(|_: SubNode| true);
     let reached: Vec<SubNode> = every.iter().map(|(_, sub_node): &(NodeRef, SubNode)| *sub_node).collect();
     assert_eq!(reached, vec![SubNode::STATE, SubNode::part_at(0), SubNode::part_at(2)], "in sub-node order");
     assert_eq!(subscribers.live().len(), 1, "one child");
@@ -195,7 +195,7 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
         );
     }
     // A third read the value, 22 of 64: exactly that many, never a doubled guess of 32.
-    let readers: Readers = subscribers.reading(&SubNodesChanged::one(SubNode::NODE));
+    let readers: Readers = subscribers.reading(|sub_node: SubNode| sub_node == SubNode::NODE);
     assert_eq!((readers.len(), readers.capacity()), (22, 22));
 }
 
