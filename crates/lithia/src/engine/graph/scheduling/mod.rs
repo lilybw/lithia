@@ -161,8 +161,8 @@ pub(crate) struct CreatorState {
     pub(crate) cut_rerun_windows: PropagationWindows,
 }
 
-/// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
-/// is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
+/// A node's scheduling lock, held; lithia's tests and `test-util` builds, in debug, check its invariants (spec §11.4)
+/// as it is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
 
 impl std::ops::Deref for SchedulingLockGuard<'_> {
@@ -181,7 +181,7 @@ impl std::ops::DerefMut for SchedulingLockGuard<'_> {
 
 impl Drop for SchedulingLockGuard<'_> {
     fn drop(&mut self) {
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, any(test, feature = "test-util")))]
         if !std::thread::panicking() {
             self.0.check();
         }
@@ -213,7 +213,7 @@ impl SchedulingState {
 
 impl SchedulingState {
     /// Panics unless the invariants of what the lock guards hold, each of which its assertion names.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, any(test, feature = "test-util")))]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
             return;
@@ -234,8 +234,14 @@ impl SchedulingState {
         }
         let served: &[ServedPropagationWindow] =
             runs.run_in_flight.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
-        for record in served.iter().chain(&runs.handover) {
-            assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
+        for list in [served, runs.handover.as_slice()] {
+            assert!(
+                list.is_sorted_by(|a: &ServedPropagationWindow, b: &ServedPropagationWindow| a.window.id < b.window.id),
+                "lithia: served propagation windows out of window order"
+            );
+            for record in list {
+                assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
+            }
         }
         assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
         assert!(

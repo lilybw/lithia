@@ -124,21 +124,22 @@ impl RunSlot {
     }
 }
 
-/// The propagation windows a run or a handover serves; mostly one, inline.
+/// The propagation windows a run or a handover serves, in window order; mostly one, inline.
 pub(crate) type ServedList = smallvec::SmallVec<[ServedPropagationWindow; 1]>;
 
 /// Merges `incoming` into `list`, keeping one record per propagation window.
 #[inline(always)]
 pub(crate) fn merge_served(list: &mut ServedList, incoming: ServedPropagationWindow) {
-    match list.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == incoming.window.id) {
-        Some(existing) => {
+    match list.binary_search_by_key(&incoming.window.id, |s: &ServedPropagationWindow| s.window.id) {
+        Ok(at) => {
+            let existing: &mut ServedPropagationWindow = &mut list[at];
             existing.tokens += incoming.tokens;
             existing.released = existing.released && incoming.released;
             existing.writers.union(&incoming.writers);
             existing.carry = existing.carry.max(incoming.carry);
             existing.children_counted |= incoming.children_counted;
         }
-        None => list.push(incoming),
+        Err(at) => list.insert(at, incoming),
     }
 }
 
@@ -149,7 +150,8 @@ impl RunSchedule {
             Some(slot) => &mut slot.served,
             None => &mut self.handover,
         };
-        served.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
+        let at: usize = served.binary_search_by_key(&window, |s: &ServedPropagationWindow| s.window.id).ok()?;
+        Some(&mut served[at]).filter(|s: &&mut ServedPropagationWindow| !s.released)
     }
 
     /// Whether a run in flight or the handover a superseded one left still owes a release.

@@ -87,8 +87,9 @@ scope's live count.
 - What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's other locks and lazy
   cells, and `check.py`'s `unseen-by-loom` std's atomics and parking_lot's `Mutex`, outside `sync.rs`. A use
   loom need not see, such as an id counter or a handle's own flag, is allowed where it stands, with the reason.
-- Debug checks: every release of a scheduling lock checks its invariants (`SchedulingState::check`), and propagation window
-  tokens dropped unclosed fail a debug build.
+- Debug checks, which the models, built in release, run without: in debug builds of lithia's own tests and with
+  `test-util`, every release of a scheduling lock checks its invariants (`SchedulingState::check`), and a propagation
+  window token dropped unclosed fails any debug build.
 - Not modelled: reference counts (`Arc`, `Weak`) and tokio's internals. A race that lies entirely
   between two operations loom sees is collapsed. Every path that depends on a reference count is
   bracketed by locks or atomics loom does see, and stress runs check the rest. For example, the Case J
