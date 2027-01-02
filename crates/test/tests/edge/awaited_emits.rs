@@ -20,8 +20,7 @@ use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, StateReader, n
 use lithia_test::until;
 use tokio::sync::Notify;
 
-use crate::waiting_input::cuts;
-use crate::waits_for_first_polls::{Gate, Hold, gate};
+use crate::gate::{Gate, Hold, gate};
 
 async fn load() -> u32 {
     tokio::task::yield_now().await;
@@ -1120,10 +1119,10 @@ async fn a_failed_node_is_pending_once_a_load_gives_it_a_value_while_a_later_one
     assert_eq!((shown(&page), *page.get()), (State::Ready, 3));
 }
 
-/// A node without a value yet, whose parents recover before the first poll of a load handed over to it has ended, shows no
+/// A node without a value yet, whose parents recover before the first step of a load handed over to it has ended, shows no
 /// `Pending`: the load may have its value at once, as after a failure of its own (spec §7.6).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
-async fn a_node_restored_before_its_loads_first_poll_has_ended_shows_no_pending() {
+async fn a_node_restored_before_its_loads_first_step_has_ended_shows_no_pending() {
     for of_an_output in [false, true] {
         let parent: SourceHandle<u32> = node!(1);
         let handed_over: Arc<HeldInItsPoll> = Arc::default();
@@ -1155,7 +1154,7 @@ async fn a_node_restored_before_its_loads_first_poll_has_ended_shows_no_pending(
         // Equal to the value the run read, so the node is restored without another.
         parent.set(1);
         until(|| *parent_is_ready.get()).await;
-        assert_eq!(*state.get(), State::Failed, "until the first poll says which, of an output: {of_an_output}");
+        assert_eq!(*state.get(), State::Failed, "until the first step says which, of an output: {of_an_output}");
         handed_over.let_go();
         until(|| *state.get() == State::Ready).await;
         settled(&host).await;
@@ -1488,6 +1487,41 @@ async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
     assert_eq!(ends_of_a_loop_through_loads(true).await, (vec![1, 2, 3, 4], 4, 4));
 }
 
+/// The writer of a loop is cut in the window where a load that waited lands with the one before it, as that load was made
+/// on its chain: the other readers run there, and it once that window has settled (spec §7.4).
+#[lithia::test]
+async fn a_writer_is_cut_where_a_load_that_waited_lands_with_the_one_before_it() {
+    let (a, starts): (SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(false));
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let of_a: Arc<LoadsByInput> = loads.clone();
+    let next: DerivedHandle<u32> = node!(|a| {
+        let (input, loads): (u32, Arc<LoadsByInput>) = (*a.get(), of_a.clone());
+        emit { node: async move { if input < 3 { loads.load(input).await } else { input } } };
+    });
+    let read: Seen<(&'static str, u32)> = Arc::default();
+    let by_writer: Seen<(&'static str, u32)> = read.clone();
+    let by_reader: Seen<(&'static str, u32)> = read.clone();
+    let to_a: Setter<u32> = a.setter();
+    let _writer: DerivedHandle<()> = node!(|starts, next| {
+        by_writer.lock().unwrap().push(("writer", *next.get()));
+        if *starts.get() && *next.get() < 3 {
+            to_a.set(3);
+        }
+    });
+    // Made after the writer, so it runs after it where neither is cut.
+    let _reader: DerivedHandle<()> = node!(|next| by_reader.lock().unwrap().push(("reader", *next.get())));
+    until(|| loads.started() == [1]).await;
+    a.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    starts.set(true);
+    lithia::flush().await;
+    assert_eq!(*a.get(), 3, "the load for 3 waits for the one for 2");
+    read.lock().unwrap().clear();
+    loads.gate(2).notify_one();
+    until(|| read.lock().unwrap().len() == 2).await;
+    assert_eq!(*read.lock().unwrap(), [("reader", 3), ("writer", 3)]);
+}
+
 /// A load handed over once the one before it has landed waits for none, and comes in the window the writer wrote `a` in:
 /// the cut writer's rerun leaves `a` alone (spec §7.4).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
@@ -1513,37 +1547,6 @@ async fn a_block_takes_init_where_its_value_may_come_later() {
     assert_eq!((*returned.node.state().get(), *returned.node.get()), (State::Pending, 7));
     open.notify_one();
     until(|| *returned.node.get() == 4).await;
-}
-
-/// Two loads that wait for each other, holding their threads: whether each found the other under way.
-#[derive(Default)]
-struct Meeting {
-    there: Mutex<u32>,
-    came: std::sync::Condvar,
-}
-
-impl Meeting {
-    /// Comes to the meeting, and waits until another has too; whether one did.
-    fn both_come(&self) -> bool {
-        let mut there: std::sync::MutexGuard<'_, u32> = self.there.lock().unwrap();
-        *there += 1;
-        self.came.notify_all();
-        let patience: Duration = Duration::from_secs(20);
-        let (there, _) = self.came.wait_timeout_while(there, patience, |there: &mut u32| *there < 2).unwrap();
-        *there == 2
-    }
-}
-
-/// Two loads of one emit, each in a task of its own: polled at once by two workers.
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
-async fn the_loads_of_one_emit_run_in_parallel() {
-    let left: Arc<Meeting> = Arc::default();
-    let right: Arc<Meeting> = left.clone();
-    let host = node!((left: bool, right: bool) {
-        emit { left: async move { left.both_come() }, right: async move { right.both_come() } }
-    });
-    settled(&host).await;
-    assert_eq!((*host.left.get(), *host.right.get()), (true, true));
 }
 
 /// Two loads of one name handed over in one poll: the later is the latest write, and the earlier, which never started,
@@ -1619,7 +1622,7 @@ async fn what_a_loads_own_code_emits_to_its_node_does_not_drop_it() {
             n + 5
         }
     });
-    lithia::flush().await; // the load's first poll
+    lithia::flush().await; // the load's first step
     assert_eq!((*returned.get(), shown(&returned)), (1, State::Ready), "an item, as the load goes on");
     opens.notify_one();
     until(|| ended.load(Ordering::SeqCst) == 1).await; // to its end, or dropped
@@ -1770,7 +1773,7 @@ async fn what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run() {
 /// What each run of a reader saw.
 type Seen<T> = Arc<Mutex<Vec<T>>>;
 
-/// A load's first poll belongs to the poll that hands it over: a value that is there at once reaches the node's children
+/// A load's first step belongs to the poll that hands it over: a value that is there at once reaches the node's children
 /// with the items beside it, in one run, whichever poll of the body it is (spec §3.6, §7.3 item 2).
 #[lithia::test]
 async fn a_value_there_at_once_lands_with_the_items_beside_it() {
@@ -1806,7 +1809,7 @@ async fn a_value_there_at_once_shows_no_pending() {
     let node: DerivedHandle<u32> = node!(|n| {
         let (n, made, seen): (u32, Arc<OnceLock<DerivedHandle<u32>>>, Seen<State>) =
             (*n.get(), made.clone(), shown_then.clone());
-        // It looks at its node in its first poll, as the body has ended.
+        // It looks at its node in its first step, as the body has ended.
         emit {
             node: async move {
                 seen.lock().unwrap().extend(made.get().map(|node: &DerivedHandle<u32>| shown(node)));
@@ -1826,9 +1829,9 @@ async fn a_value_there_at_once_shows_no_pending() {
     assert_eq!(*shown_then.lock().unwrap(), [State::Ready; 3]);
 }
 
-/// `flush` waits for the first poll of what a node awaits, never for its value (spec §3.6).
+/// `flush` waits for the first step of what a node awaits, never for its value (spec §3.6).
 #[lithia::test]
-async fn a_flush_waits_for_the_first_poll_of_a_load_and_not_for_its_value() {
+async fn a_flush_waits_for_the_first_step_of_a_load_and_not_for_its_value() {
     let short: SourceHandle<u32> = node!(ready(4));
     let block: SourceHandle<u32> = node!({ emit { node: ready(4) } });
     let polled: Arc<AtomicU32> = Arc::default();
@@ -1898,9 +1901,9 @@ async fn a_load_of_a_value_there_at_once_is_a_set() {
     assert_eq!(*seen.lock().unwrap(), [(1, 1, State::Ready), (2, 2, State::Ready), (3, 3, State::Ready)]);
 }
 
-/// A rerun that drops a load, polled or not, lets go of what waits for its first poll.
+/// A rerun that drops a load, polled or not, lets go of what waits for its first step.
 #[lithia::test]
-async fn a_load_dropped_before_its_first_poll_holds_up_nothing() {
+async fn a_load_dropped_before_its_first_step_holds_up_nothing() {
     let n: SourceHandle<u32> = node!(1);
     let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
     let seen: Seen<u32> = Arc::default();
@@ -1938,207 +1941,44 @@ async fn a_write_that_drops_a_blocks_load_releases_what_its_code_created() {
     assert_eq!((*block.get(), lithia::testing::live_nodes().await), (6, base + 1));
 }
 
-/// How many tasks the test's runtime has, itself aside: runs and loads, and whatever the test spawned.
-fn tasks_alive() -> usize {
-    tokio::runtime::Handle::current().metrics().num_alive_tasks()
-}
-
-/// Makes `write` in the scope of another task.
-async fn elsewhere(write: impl FnOnce() + Send + 'static) {
-    tokio::spawn(async move { write() }).await.unwrap();
-}
-
-/// A load dropped in its first poll leaves the windows that waited for it to the load that takes its place, whatever it
-/// had emitted by then: `flush` shows a value as new as its scope's write (spec §3.6, §7.2).
+/// A load dropped in its first step, whatever it had emitted by then, leaves the windows of its run to the run that takes
+/// its place: `flush` shows a value as new as its scope's write (spec §3.6, §7.2).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
-async fn a_load_dropped_in_its_first_poll_leaves_its_windows_to_what_takes_its_place() {
+async fn a_load_dropped_in_its_first_step_leaves_the_windows_of_its_run_to_what_takes_its_place() {
     for emitted in ["nothing", "a value", "a load"] {
         let n: SourceHandle<u32> = node!(1);
-        let (second, third): (Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) = Default::default();
-        let (in_second, in_third): (Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) = (second.clone(), third.clone());
+        let second: Arc<HeldInItsPoll> = Arc::default();
+        let in_second: Arc<HeldInItsPoll> = second.clone();
         let host = node!(|n| (a: u32) {
-            let (n, second, third): (u32, Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) =
-                (*n.get(), Arc::clone(in_second), Arc::clone(in_third));
-            if n == 2 && *emitted != "nothing" {
-                let a_load: bool = *emitted == "a load";
+            let (n, second): (u32, Arc<HeldInItsPoll>) = (*n.get(), Arc::clone(in_second));
+            if n == 2 {
+                let emitted: &str = emitted;
                 emit { a: async move {
-                    if a_load {
-                        emit { a: ready(2) };
-                    } else {
-                        emit { a: 2 };
+                    match emitted {
+                        "a value" => emit { a: 2 },
+                        "a load" => emit { a: ready(2) },
+                        _ => {}
                     }
                     second.hold();
                     pending::<u32>().await
                 } };
             } else {
-                emit { a: async move {
-                    match n {
-                        2 => second.hold(),
-                        3 => third.hold(),
-                        _ => {}
-                    }
-                    n
-                } };
+                emit { a: async move { n } };
             }
         });
         lithia::flush().await;
-        n.set(2);
-        let mut flush: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async { lithia::flush().await });
-        assert!(poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await);
+        // In a task of its own, which the run and that step hold up.
+        let (written, flushed): (SourceHandle<u32>, SourceHandle<u32>) = (n.clone(), n.clone());
+        let flush: lithia::JoinHandle<()> = lithia::spawn(async move {
+            flushed.set(2);
+            lithia::flush().await;
+        });
         second.entered().await;
-        elsewhere(move || n.set(3)).await;
-        third.entered().await;
+        tokio::spawn(async move { written.set(3) }).await.unwrap();
         second.let_go();
-        until(|| tasks_alive() == 1).await;
-        let waits: bool = poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await;
-        third.let_go();
-        assert!(waits, "the third load's first poll is due, the second emitted {emitted}");
-        flush.await;
+        flush.await.unwrap();
         assert_eq!((*host.a.get(), shown(&host.a)), (3, State::Ready), "the second emitted {emitted}");
     }
-}
-
-/// A load that waits for the one let land has its windows wait for that one's first poll: `flush` waits for the value
-/// it ends with and the load that starts then, and for no async result (spec §3.7, §7.3 item 4).
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
-async fn a_load_that_waits_holds_its_windows_through_the_first_poll_of_the_one_let_land() {
-    for suspends in [false, true] {
-        let n: SourceHandle<u32> = node!(1);
-        let third: Arc<HeldInItsPoll> = Arc::default();
-        let in_third: Arc<HeldInItsPoll> = third.clone();
-        let host = node!(|n| (a: u32) {
-            let (n, third, suspends): (u32, Arc<HeldInItsPoll>, bool) = (*n.get(), Arc::clone(in_third), *suspends);
-            emit { a: async move {
-                if n == 3 {
-                    third.hold();
-                }
-                if n == 2 || (n == 3 && suspends) {
-                    pending::<()>().await;
-                }
-                n
-            } };
-        });
-        lithia::flush().await;
-        n.set(2);
-        lithia::flush().await;
-        let writes: SourceHandle<u32> = n.clone();
-        elsewhere(move || writes.set(3)).await;
-        third.entered().await;
-        n.set(4);
-        let mut flush: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async { lithia::flush().await });
-        assert!(poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await);
-        until(|| tasks_alive() == 1).await;
-        let waits: bool = poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await;
-        third.let_go();
-        assert!(waits, "the third load's first poll is due, suspends: {suspends}");
-        flush.await;
-        let expected: (u32, State) = if suspends { (1, State::Pending) } else { (4, State::Ready) };
-        assert_eq!((*host.a.get(), shown(&host.a)), expected, "suspends: {suspends}");
-    }
-}
-
-/// A value that takes the place of a load within its first poll reaches the readers in the windows that waited for that
-/// poll: they wait for the readers' runs on it, and for the poll no more (spec §3.6, §7.2).
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
-async fn a_value_that_takes_the_place_of_a_load_reaches_the_windows_that_waited_for_it() {
-    let n: SourceHandle<u32> = node!(1);
-    let (second, reads): (Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) = Default::default();
-    let (in_second, in_reader): (Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) = (second.clone(), reads.clone());
-    let host = node!(|n| (a: u32) {
-        let (n, second): (u32, Arc<HeldInItsPoll>) = (*n.get(), Arc::clone(in_second));
-        if n == 2 {
-            emit { a: async move { second.hold(); 2u32 } };
-        } else {
-            emit { a: n };
-        }
-    });
-    let a: DerivedHandle<u32> = host.a.clone();
-    let reader: DerivedHandle<u32> = node!(|a| {
-        if *a.get() == 3 {
-            in_reader.hold();
-        }
-        *a.get()
-    });
-    lithia::flush().await;
-    n.set(2);
-    let mut flush: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async { lithia::flush().await });
-    assert!(poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await);
-    second.entered().await;
-    elsewhere(move || n.set(3)).await;
-    reads.entered().await;
-    // The second load and the reader's run: the host-node's has ended.
-    until(|| tasks_alive() == 2).await;
-    let waits: bool = poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await;
-    reads.let_go();
-    let settles: bool = !waits || tokio::time::timeout(Duration::from_secs(5), flush).await.is_ok();
-    second.let_go();
-    assert!(waits, "the reader's run on the third value is due");
-    assert!(settles, "nothing waits for the second load any more");
-    assert_eq!((*host.a.get(), *reader.get()), (3, 3));
-}
-
-/// A write in a load's code goes out in the windows and with the writers of the run that handed the load over, though the
-/// code takes the place of another scope's load, whose windows wait for that value alone (spec §7.3 item 3, §7.4).
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
-async fn a_write_beside_an_emit_that_drops_a_load_goes_out_in_the_windows_of_its_own_code() {
-    let (n, x, starts): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(0), node!(false));
-    let (second, reads): (Arc<HeldInItsPoll>, Arc<HeldInItsPoll>) = Default::default();
-    let reader: DerivedHandle<u32> = node!(|x| {
-        if *x.get() == 7 {
-            reads.hold();
-        }
-        *x.get()
-    });
-    let (awaited, goes_on): (Arc<Notify>, Arc<Notify>) = Default::default();
-    let host = node!(async |n| (a: u32, b: u32) {
-        let n: u32 = *n.get();
-        if n == 2 {
-            let second: Arc<HeldInItsPoll> = second.clone();
-            emit { b: async move { second.hold(); 2u32 } };
-        }
-        if n == 3 {
-            let (awaited, goes_on, x): (Arc<Notify>, Arc<Notify>, SourceHandle<u32>) =
-                (awaited.clone(), goes_on.clone(), x.clone());
-            emit { a: async move {
-                tokio::task::yield_now().await;
-                awaited.notify_one();
-                goes_on.notified().await;
-                x.set(7);
-                emit { b: 5 };
-                pending::<u32>().await
-            } };
-            pending::<()>().await;
-        }
-    });
-    let to_n: Setter<u32> = n.setter();
-    let writer: String = format!("writer={}:{}:", file!(), line!() + 1);
-    let _starter: DerivedHandle<u32> = node!(|starts, x| {
-        if *starts.get() {
-            to_n.set(3);
-        }
-        *x.get()
-    });
-    lithia::flush().await;
-    let by_another: SourceHandle<u32> = n.clone();
-    elsewhere(move || by_another.set(2)).await;
-    second.entered().await;
-    starts.set(true);
-    {
-        let mut flush = std::pin::pin!(lithia::flush());
-        let _: Poll<()> = poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx))).await;
-    }
-    awaited.notified().await;
-    let cut_before: usize = cuts(&writer);
-    goes_on.notify_one();
-    reads.entered().await;
-    let mut flush: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async { lithia::flush().await });
-    let waits: bool = poll_fn(|cx: &mut Context<'_>| Poll::Ready(flush.as_mut().poll(cx).is_pending())).await;
-    reads.let_go();
-    second.let_go();
-    assert!(waits, "the reader's run on the load's write is due");
-    lithia::flush().await;
-    assert_eq!((*reader.get(), *host.b.get()), (7, 5));
-    assert!(cuts(&writer) > cut_before, "the node whose write brought the load about ran again on its own chain");
 }
 
 /// What the code of a load does once a write has dropped it, in the poll that is under way, lands nowhere: not in the

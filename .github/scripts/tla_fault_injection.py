@@ -20,7 +20,7 @@ An FI test of a spec in `DISABLED` is left out of `--check` and the runs, unless
 `--list` prints it without injecting its fault. A spec there that has no FI test is an error.
 
 The IDs follow the tables, and a gap in them is a rule that is gone: S for Scheduling, L for Lifetimes, A for AsyncBlock,
-and E for OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+and E for OutputLoads, LoadProgress and LoadCycle.
 """
 
 from __future__ import annotations
@@ -631,6 +631,14 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCWaitingRecovers", "RecoveriesLetReflowsWait",
     ),
     SpecFaultInjectionTest(
+        "S108", "A release folds into an entry its window has reopened", "Scheduling.tla",
+        lines(r"           toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}", r"       IN"),
+        lines(r"           toRel == {e \in DOMAIN sv : Mk(e)}", r"       IN"),
+        "MCCutChildBeside", "NoStuckWait",
+        more=((lines(r"                toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}", r"                s2"),
+               lines(r"                toRel == {e \in DOMAIN sv : Mk(e)}", r"                s2")),),
+    ),
+    SpecFaultInjectionTest(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
         r"!.pv = @ \/ Outlasts(en), !.su", r"!.pv = @, !.su",
         "MCRecoverPrevented", "ReflowRan",
@@ -897,14 +905,8 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     # OutputLoads, LoadProgress and LoadCycle: outputs as nodes, and the loads a body emits (spec 3.7, 7.3 item 4, 7.4).
     SpecFaultInjectionTest(
         "E1", "A load asks again whether it is current once it has compared", "OutputLoads.tla",
-        lines(
-            r"            /\ UNCHANGED <<out, standing>>",
-            r"    /\ UNCHANGED <<host, dueV, parent, blockV, writer, windowV, seen, left>>",
-        ),
-        lines(
-            "            /\\ out' = [out EXCEPT ![l.n].val = l.t, ![l.n].phase = \"ready\"] /\\ UNCHANGED standing",
-            r"    /\ UNCHANGED <<host, dueV, parent, blockV, writer, windowV, seen, left>>",
-        ),
+        r"ELSE loads' = loads \ {l} /\ UNCHANGED <<out, standing, host>>",
+        r"""ELSE loads' = loads \ {l} /\ UNCHANGED <<standing, host>> /\ out' = [out EXCEPT ![l.n].val = l.t, ![l.n].phase = "ready"]""",
         "MCLoadsOwnRuns", "LatestStands",
     ),
     SpecFaultInjectionTest(
@@ -935,14 +937,14 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E6", "An output its body never emitted is Pending until its first value", "OutputLoads.tla",
-        r"shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE Showing(out[n], ls)]",
-        r"""shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE IF how = "ended" /\ out[n].phase = "pending" /\ ~Awaits(out[n]) THEN In(out[n], "ready") ELSE Showing(out[n], ls)]""",
+        r"shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE Showing(out[n], loads)]",
+        r"""shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE IF how = "ended" /\ out[n].phase = "pending" /\ ~Awaits(out[n]) THEN In(out[n], "ready") ELSE Showing(out[n], loads)]""",
         "MCLoadsFail", "PendingUntilFirst",
     ),
     SpecFaultInjectionTest(
         "E7", "An earlier run's load goes on though a later body ends without emitting its output", "OutputLoads.tla",
-        r"shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE Showing(out[n], ls)]",
-        r"""shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE IF how = "ended" /\ Awaits(out[n]) /\ LatestBy(out[n]) = "earlier" THEN [In(out[n], "ready") EXCEPT !.held = NoLoads] ELSE Showing(out[n], ls)]""",
+        r"shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE Showing(out[n], loads)]",
+        r"""shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE IF how = "ended" /\ Awaits(out[n]) /\ LatestBy(out[n]) = "earlier" THEN [In(out[n], "ready") EXCEPT !.held = NoLoads] ELSE Showing(out[n], loads)]""",
         "MCLoadsFail", "PendingUntilFirst",
     ),
     SpecFaultInjectionTest(
@@ -960,9 +962,9 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadsSupersede", "SupersededDiscarded",
     ),
     SpecFaultInjectionTest(
-        "E10", "A first poll releases its windows while its loads are awaited", "OutputLoads.tla",
+        "E10", "A run releases its windows while the loads of its first poll are awaited", "OutputLoads.tla",
         r"IF first /\ ~host.cancelled THEN host.serves",
-        r"IF first /\ ~host.cancelled /\ starting = {} THEN host.serves",
+        r"IF first /\ ~host.cancelled /\ loads' = loads THEN host.serves",
         "MCLoadsFail", "FlushReturns",
     ),
     SpecFaultInjectionTest(
@@ -1009,8 +1011,8 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
-        r"Deliver(IF next \cup waits = {} THEN Brought(l) ELSE Parts(Names))",
-        'Deliver({})',
+        r"Deliver(l.changed)",
+        r"Deliver({})",
         "MCLoadsFail", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
@@ -1080,34 +1082,28 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadCycle", "CycleEnds",
     ),
     SpecFaultInjectionTest(
-        "E30", "The loads a poll handed over start, though its body panicked in it", "OutputLoads.tla",
-        r"starting == {l \in ofThePoll : UnderWay(l)}",
-        r"""starting == {l \in ofThePoll : UnderWay(l) /\ how # "panicked"}""",
+        "E30", "The loads a poll handed over take their first step, though its body panicked in it", "OutputLoads.tla",
+        r"/\ LoopIsOver(TheRun)",
+        r'/\ (host.stage = "panicked" \/ LoopIsOver(TheRun))',
         "MCLoadsPanics", "EachHasATask",
     ),
     SpecFaultInjectionTest(
-        "E31", "A node that awaits a load shows Pending once the load's first poll has ended", "OutputLoads.tla",
-        r'(x.phase = "pending" /\ ~FirstPollIsDue(x, ls))]',
-        'x.phase = "pending"]',
-        "MCLoadsFail", "FirstPollShows",
+        "E31", "A node that awaits a load shows Pending once the load's first step has ended", "OutputLoads.tla",
+        r'(x.phase = "pending" /\ ~FirstStepIsDue(x, ls))]',
+        r'x.phase = "pending"]',
+        "MCLoadsElsewhereFails", "FirstStepShows",
     ),
     SpecFaultInjectionTest(
-        "E32", "A window waits for the first polls of the loads handed over there", "OutputLoads.tla",
-        r" /\ (\A l \in loads : x[1] \notin l.serves)",
-        "",
-        "MCLoadsFail", "FirstPollsWait",
+        "E32", "A poll delivers once the loads handed over there have taken their first step", "OutputLoads.tla",
+        r"/\ LoopIsOver(TheRun)",
+        r"",
+        "MCLoadsFail", "EachHasATask",
     ),
     SpecFaultInjectionTest(
-        "E33", "It waits for no load once that has been polled", "OutputLoads.tla",
-        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}, !.later = FALSE]}, out)",
-        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE]}, out)",
-        "MCLoadsFail", "FlushReturns",
-    ),
-    SpecFaultInjectionTest(
-        "E34", "What waited for a protected load is first polled in the windows that one lands in", "OutputLoads.tla",
-        r"!.serves = @ \cup ws, !.made = k.serves \cup ws, !.from = 0]",
-        r"!.serves = {}, !.made = k.serves \cup ws, !.from = 0]",
-        "MCLoadsSupersede", "SettlesWithTheChange",
+        "E34", "What waited for a protected load takes its first step in the poll that one lands in", "OutputLoads.tla",
+        r'[k EXCEPT !.stage = "handed", !.in = l.in]',
+        r'[k EXCEPT !.stage = "running", !.in = k.t]',
+        "MCLoadsSupersede", "FirstStepsWait",
     ),
     SpecFaultInjectionTest(
         "E35", "A load that fails drops nothing that its code handed over", "OutputLoads.tla",
@@ -1117,15 +1113,15 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E36", "What the code of a dropped load hands over is dropped", "OutputLoads.tla",
-        """LoadGives(l) ==
-    /\\ l.stage = "running" /\\ UnderWay(l) /""",
-        """LoadGives(l) ==
-    /\\ l.stage = "running" /""",
+        r"""/\ Polled(l) /\ l.emits > 0
+""",
+        r"""/\ writeLock = 0 /\ (l.stage = "running" \/ InTurn(l)) /\ l.emits > 0
+""",
         "MCLoadsNested", "DroppedGivesNothing",
         more=(
             ("Beside(h, by, t) == [h EXCEPT", r'Beside(h, by, t) == IF \A i \in DOMAIN h.under : h.under[i] # by THEN Placed(h, t, "run") ELSE [h EXCEPT'),
             (r"       \/ /\ out' = Followed(l.n, [out EXCEPT ![l.n] = Given(@, [l", r"       \/ /\ UnderWay(l) /\ out' = Followed(l.n, [out EXCEPT ![l.n] = Given(@, [l"),
-            (r'(l.stage \in {"unstarted", "waiting", "running"} \/', r'(l.stage \in {"unstarted", "waiting"} \/ (l.stage = "running" /\ l.emits = 0) \/'),
+            (r'PollsOn(l) == l.stage = "running" /\ l.emits > 0 /\ Elsewhere # {}', r'PollsOn(l) == l.stage = "running" /\ l.emits > 0'),
         ),
     ),
     SpecFaultInjectionTest(
@@ -1167,7 +1163,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadProgressItems", "EveryEmitLands",
     ),
     SpecFaultInjectionTest(
-        "E43", "A load that waited is first polled on the writers of both chains", "LoadCycle.tla",
+        "E43", "A load that waited takes its first step on the writers of both chains", "LoadCycle.tla",
         r"[w EXCEPT !.writers = @ \cup UNION {o.writers : o \in {x \in origin : x.scope = w.scope}}]",
         r"w",
         "MCLoadCycleHanded", "ChainsKept",
@@ -1179,77 +1175,9 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadCycleHanded", "ChainsKept",
     ),
     SpecFaultInjectionTest(
-        "E45", "A new child waits for the records that wait for first polls", "FirstPolls.tla",
-        r"Waiting({c}, Owing, 1)",
-        r"Waiting({c}, Entries \cup (IF RunOwes THEN In(run.records) ELSE {}), 1)",
-        "MCFirstPolls", "ReleasedOnce",
-    ),
-    SpecFaultInjectionTest(
-        "E46", "A run that starts takes those records over", "FirstPolls.tla",
-        r"Plus(One(ready), waits)",
-        r"One(ready)",
-        "MCFirstPolls", "ReleasedOnce",
-        more=((r"/\ waits' = None /\ read' = version", r"/\ UNCHANGED waits /\ read' = version"),),
-    ),
-    SpecFaultInjectionTest(
-        "E47", "Teardown closes their tokens", "FirstPolls.tla",
-        r"Minus(Minus(Minus(tokens, One(Entries)), run.records), waits)",
-        r"Minus(Minus(tokens, One(Entries)), run.records)",
-        "MCFirstPollsFreed", "HeldOpen",
-    ),
-    SpecFaultInjectionTest(
-        "E48", "A release folds into an entry its window has reopened", "FirstPolls.tla",
-        r"/\ owes' = Waiting(linked, In(rs) \ Entries, -1)",
-        r"/\ owes' = Waiting(linked, In(rs), -1)",
-        "MCFirstPolls", "ReleasedOnce",
-    ),
-    SpecFaultInjectionTest(
-        "E49", "The hand-over of a poll's loads counts as a first poll", "FirstPolls.tla",
-        r"/\ given' = given + 1 /\ count' = count + 1",
-        r"/\ given' = given + 1 /\ count' = count",
-        "MCFirstPolls", "TakenInWaits",
-        more=((r'OneLess(None, [run EXCEPT !.stage = "delivers"])', r'''run' = [run EXCEPT !.stage = "delivers"] /\ UNCHANGED <<count, waits, owes, tokens>>'''),),
-    ),
-    SpecFaultInjectionTest(
-        "E50", "A change a run read waits for the first polls due, not for that run alone", "FirstPolls.tla",
-        r"IF RunOwes /\ (count = 0 \/ run.records[w] > 0)",
-        r"IF RunOwes",
-        "MCFirstPolls", "TakenInWaits",
-    ),
-    SpecFaultInjectionTest(
-        "E51", "A load dropped before its first poll has ended hands its windows on", "OutputLoads.tla",
-        r"[l EXCEPT !.serves = @ \cup UNION {k.serves : k \in {d \in dropped : d.n = l.n}}]",
-        r"l",
-        "MCLoadsSupersede", "SettlesWithTheChange",
-    ),
-    SpecFaultInjectionTest(
-        "E52", "A load that waits for one in its first poll holds its windows", "OutputLoads.tla",
-        r"""[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws, !.later = ~first]""",
-        r"""[l EXCEPT !.stage = "waiting", !.later = ~first]""",
-        "MCLoadsSupersede", "SettlesWithTheChange",
-    ),
-    SpecFaultInjectionTest(
-        "E53", "What a load's code hands over holds the windows of that poll from then on", "OutputLoads.tla",
-        r"serves |-> l.serves, made",
-        r"serves |-> {}, made",
-        "MCLoadsNestedAgain", "SettlesWithTheChange",
-    ),
-    SpecFaultInjectionTest(
-        "E54", "The windows a dropped load hands on keep their writers", "LoadCycle.tla",
-        r"first |-> ws \cup dropped,",
-        r"first |-> ws \cup {[w EXCEPT !.writers = {}] : w \in dropped},",
-        "MCLoadCycleHanded", "WindowsGoOn",
-    ),
-    SpecFaultInjectionTest(
-        "E55", "and so do those a load held as it waited, with what it took over", "LoadCycle.tla",
-        r"load[i].waits \cup load[i].held)]]",
-        r"load[i].waits)]]",
-        "MCLoadCycleHanded", "ChainsKept",
-    ),
-    SpecFaultInjectionTest(
         "E56", "and though its run was superseded meanwhile", "OutputLoads.tla",
-        r"starting == {l \in ofThePoll : UnderWay(l)}",
-        r"starting == {l \in ofThePoll : UnderWay(l) /\ ~host.cancelled}",
+        r"/\ LoopIsOver(TheRun)",
+        r"/\ (host.cancelled \/ LoopIsOver(TheRun))",
         "MCLoadsSupersede", "EachHasATask",
     ),
     SpecFaultInjectionTest(
@@ -1260,8 +1188,10 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E58", "What the outputs await of a block goes on as a keyed refresh gives the node another", "OutputLoads.tla",
-        r"""/\ out' = [out EXCEPT ![0].held = NoLoads] /\ loads' = HandedOn(loads, out')""",
-        r"""/\ out' = [n \in Names |-> [out[n] EXCEPT !.held = NoLoads]] /\ loads' = HandedOn(loads, out')""",
+        r"""/\ out' = [out EXCEPT ![0].held = NoLoads]
+""",
+        r"""/\ out' = [n \in Names |-> [out[n] EXCEPT !.held = NoLoads]]
+""",
         "MCLoadsRefreshKept", "Independent",
     ),
     SpecFaultInjectionTest(
@@ -1311,17 +1241,17 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E66", "What the host-node's own value awaits ends with the block a keyed refresh replaces", "OutputLoads.tla",
-        r"""/\ out' = [out EXCEPT ![0].held = NoLoads] /\ loads' = HandedOn(loads, out')
-    /\ parent'""",
-        r"""/\ UNCHANGED <<out, loads>>
-    /\ parent'""",
+        r"""/\ out' = [out EXCEPT ![0].held = NoLoads]
+""",
+        r"""/\ out' = out
+""",
         "MCLoadsBlock", "BlockStops",
     ),
     SpecFaultInjectionTest(
         "E67", "A body's end drops what an earlier run handed over for the host-node's own value", "OutputLoads.tla",
         """over == IF LatestBy(x) = "earlier" THEN""",
         "over == IF FALSE THEN",
-        "MCLoadsOwnRuns", "SupersededDiscarded",
+        "MCLoadsOwnRuns", "PendingHasCause",
     ),
     SpecFaultInjectionTest(
         "E68", "Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures", "OutputLoads.tla",
@@ -1342,29 +1272,21 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadsDisposeMask", "InheritsWhileItFails",
     ),
     SpecFaultInjectionTest(
-        "E71", "What a poll of a load does settles in the load's own windows, not in those of a load it dropped", "OutputLoads.tla",
-        """LET gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1, !.wrote = {n}] IN""",
-        r"""LET theirs == UNION {k.serves : k \in {d \in loads : d.n = n /\ IsCurrent(d) /\ d.first}}
-           gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1, !.wrote = {n},
-                              !.serves = IF theirs = {} THEN @ ELSE theirs] IN""",
-        "MCLoadsElsewhere", "InItsOwnWindows",
-    ),
-    SpecFaultInjectionTest(
         "E72", "What it emits to another output reaches that output's readers too", "OutputLoads.tla",
-        r"Brought(l) == Parts(UNION {With(n) : n \in {l.n} \cup l.wrote})",
-        "Brought(l) == Parts(With(l.n))",
-        "MCLoadsElsewhere", "InItsOwnWindows",
+        r"Notes(l, Parts(With(n)), gives)",
+        r"Notes(l, {}, gives)",
+        "MCLoadsElsewhere", "ReadersCurrent",
     ),
     SpecFaultInjectionTest(
         "E73", "Nothing the code of a dropped load emits to another output lands", "OutputLoads.tla",
-        r"/\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
-        r"/\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        r"/\ Polled(l) /\ l.emits > 0 /\ OfTheLastRun(l)",
+        r'/\ writeLock = 0 /\ (l.stage = "running" \/ InTurn(l)) /\ l.emits > 0 /\ OfTheLastRun(l)',
         "MCLoadsElsewhereAgain", "DroppedGivesNothing",
     ),
     SpecFaultInjectionTest(
         "E74", "nor what it emits once a write from outside dropped it", "OutputLoads.tla",
-        r"/\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
-        r"/\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        r"/\ Polled(l) /\ l.emits > 0 /\ OfTheLastRun(l)",
+        r'/\ writeLock = 0 /\ (l.stage = "running" \/ InTurn(l)) /\ l.emits > 0 /\ OfTheLastRun(l)',
         "MCLoadsElsewhereDrop", "DroppedGivesNothing",
         more=(('    /\\ out[l.n].held.by = "run"\n    /\\ ~host.cancelled', r"    /\ ~host.cancelled"),),
     ),
@@ -1403,10 +1325,8 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E82", "A landing of the value there reaches no reader of it", "OutputLoads.tla",
-        r""" \ IF l.equal THEN {<<l.n, "value">>} ELSE {}
-\* The poll""",
-        r"""
-\* The poll""",
+        r' \ IF v = out[l.n].val /\ ~l.fails THEN {<<l.n, "value">>} ELSE {}, goes)',
+        r", goes)",
         "MCLoadsEqual", "EqualPropagatesNothing",
     ),
     SpecFaultInjectionTest(
@@ -1463,25 +1383,27 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "E96", "What a body emitted in the poll its node is disposed in is delivered", "OutputLoads.tla",
         r"""moved == host.changed \cup""",
         r"""moved == (IF IsGhost(0) THEN {} ELSE host.changed) \cup""",
-        "MCLoadsEqualDispose", "ReadersCurrent",
+        "MCLoadsEqualDispose", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
         "E97", "and so is a wait that it ended with the value there", "OutputLoads.tla",
         r"""THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {}]""",
         r"""THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {},
                                                !.changed = {c \in @ : <<c[1], "value">> \in @}]""",
-        "MCLoadsEqualDispose", "ReadersCurrent",
+        "MCLoadsEqualDispose", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
-        "E98", "The loads of a block that never ran start as its node is disposed of", "OutputLoads.tla",
-        r"loads' = HandedOn(Starting({Window}), out')",
-        r"loads' = HandedOn(loads, out')",
+        "E98", "The loads of a block that never ran take their first step as its node is disposed of", "OutputLoads.tla",
+        r"""THEN /\ loads' = TakeTheirStep
+""",
+        r"""THEN /\ loads' = loads
+""",
         "MCLoadsUnstarted", "EachHasATask",
     ),
     SpecFaultInjectionTest(
         "E99", "and with the run that is left of it once a write has put an end to it", "OutputLoads.tla",
-        r"/\ loads' = Starting(entries \cup handed.windows)",
-        r"/\ UNCHANGED loads",
+        r"/\ loads' = TakeTheirStep /\ UNCHANGED <<out, standing, windowV>>",
+        r"/\ UNCHANGED <<loads, out, standing, windowV>>",
         "MCLoadsUnstarted", "EachHasATask",
     ),
     SpecFaultInjectionTest(
@@ -1510,10 +1432,8 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     ),
     SpecFaultInjectionTest(
         "E104", "A run yet to begin doesn't, while the parents fail the node", "OutputLoads.tla",
-        r"""/\ IF parent.failed
-       THEN /\ Release""",
-        r"""/\ IF FALSE
-       THEN /\ Release""",
+        r"/\ IF parent.failed \/ (stopped",
+        r"/\ IF (stopped",
         "MCLoadsParents", "InheritsWhileItFails",
     ),
     SpecFaultInjectionTest(
@@ -1523,10 +1443,10 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadsDisposeWrite", "InheritsWhileItFails",
     ),
     SpecFaultInjectionTest(
-        "E106", "A Pending that a failure hid shows once the first poll of the load awaited since has ended", "OutputLoads.tla",
+        "E106", "A Pending that a failure hid shows once the first step of the load awaited since has ended", "OutputLoads.tla",
         "EXCEPT !.held = held, !.showable = FALSE]",
         "EXCEPT !.held = held]",
-        "MCLoadsParents", "FirstPollShows",
+        "MCLoadsFailWithHost", "FirstStepShows",
     ),
     SpecFaultInjectionTest(
         "E107", "A landing that ends a failure leaves the node Pending where a later write is to come", "OutputLoads.tla",
@@ -1553,20 +1473,10 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCLoadsParents", "InheritsWhileItFails",
     ),
     SpecFaultInjectionTest(
-        "E111", "What a run's first poll hands over is first polled in the windows the run serves", "OutputLoads.tla",
-        "!.serves = @ \\cup ws, !.made = l.serves \\cup ws,\n",
-        "!.serves = {Window}, !.made = {Window},\n",
-        "MCLoadsSupersede", "SettlesWithTheChange",
-        more=((r"waiting' = waiting \cup IF first THEN {}", r"waiting' = waiting \cup IF first /\ starting = {} THEN {}"),),
-    ),
-    SpecFaultInjectionTest(
-        "E112", "What a load's first poll hands over is first polled in that poll's windows", "OutputLoads.tla",
-        r"started(k) == [k EXCEPT !.stage",
-        r"started(k) == IF k \in handedOver THEN [k EXCEPT !.stage = "
-        '"running", '
-        r"!.serves = {Window}, !.made = {Window}, !.from = 0] ELSE [k EXCEPT !.stage",
-        "MCLoadsNested", "SettlesWithTheChange",
-        more=((r"/\ IF first THEN UNCHANGED windowV", r"/\ IF first /\ next \cap handedOver = {} THEN UNCHANGED windowV"),),
+        "E111", "What a run's first poll changed, first steps as well, is delivered in the windows the run serves", "OutputLoads.tla",
+        r"waiting' = waiting \cup IF first THEN {}",
+        """waiting' = waiting \\cup IF first /\\ host.stage = "polling" THEN {}""",
+        "MCLoadsSupersede", "InItsOwnWindows",
     ),
     SpecFaultInjectionTest(
         "E113", "What the code of a load emits to another output lands though the run's body has panicked since", "OutputLoads.tla",

@@ -219,7 +219,7 @@ async fn a_load_handed_over_before_a_panic_lands_in_every_output() {
             panic!("refused");
         }
     });
-    lithia::flush().await; // the loads wait at the gate since their first poll
+    lithia::flush().await; // the loads wait at the gate since their first step
     until(|| *host.node.state().get() == State::Failed).await;
     assert_eq!((shown(&host.lasting), shown(&host.strict)), (State::Pending, State::Failed));
     gate.notify_waiters();

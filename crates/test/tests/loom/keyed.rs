@@ -438,7 +438,7 @@ fn what_a_replaced_block_emits_lands_over_nothing_the_new_one_did() {
             version
         });
         while !begun.load(Ordering::SeqCst) {
-            assert!(model::run_one(), "the slow load's first poll");
+            assert!(model::run_one(), "the slow load's first step");
         }
         let other: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| version.set(2));
@@ -487,7 +487,7 @@ fn a_loads_code_gives_the_own_value_as_a_refreshed_block_starts_its_load() {
             version
         });
         while !begun.load(Ordering::SeqCst) {
-            assert!(model::run_one(), "the slow load's first poll");
+            assert!(model::run_one(), "the slow load's first step");
         }
         scope.batch(|| version.set(2));
         let other: loom::thread::JoinHandle<()> = worker(1);

@@ -15,7 +15,6 @@ use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::handles::HeldAsByAHandle;
-use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
@@ -49,8 +48,6 @@ pub(crate) struct Batch {
     pub(crate) defers: Vec<Deferred>,
     /// The nodes written, reflowed and refreshed above.
     pub(crate) kept: KeptForDelivery,
-    /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
-    pub(crate) held: HeldWindows,
 }
 
 /// What a batch changes, held until the batch is delivered: its last handle may go before (spec §6.2). Two are held
@@ -66,12 +63,11 @@ impl Batch {
             && self.owed_runs.is_empty()
             && self.lost_parents.is_empty()
             && self.defers.is_empty()
-            && self.held.is_empty()
     }
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept, held }: Batch = more;
+        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
         self.creations.extend(creations);
@@ -80,7 +76,6 @@ impl Batch {
         self.lost_parents.extend(lost_parents);
         self.defers.extend(defers);
         self.kept.extend(kept);
-        self.held.append(held);
     }
 }
 
@@ -135,24 +130,6 @@ pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChan
 pub(crate) fn record_batch(batch: Batch) {
     let mut more: Option<Batch> = Some(batch);
     record(|batch: &mut Batch| batch.append(more.take().unwrap_or_default()));
-}
-
-/// Records windows that loads dropped here held, in the current batch, or lets go of them at once with what took the
-/// loads' place.
-pub(crate) fn record_held_windows(held: HeldWindows) {
-    if held.is_empty() {
-        return;
-    }
-    let left: Option<HeldWindows> = context::with_frame(move |frame: Option<&Frame>| match frame {
-        Some(frame) => {
-            frame.batch_mut().held.append(held);
-            None
-        }
-        None => Some(held),
-    });
-    if let Some(held) = left {
-        held.bring_what_took_its_place(None).close();
-    }
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::testing::settled`

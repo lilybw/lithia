@@ -25,9 +25,8 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, last_item};
 use crate::engine::protocol::batch::{self, ClosureCreations};
-use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
-use crate::engine::run::load::{LoadOrigin, first_poll_from_outside};
+use crate::engine::run::load::{LoadOrigin, first_step_from_outside};
 use crate::engine::sync::MutexGuard;
 use crate::engine::value_cell::ValueCell;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
@@ -216,7 +215,7 @@ impl<K: NodeValue> ValueLocation<K> {
         };
         self.let_go(displaced);
         let node: NodeRef = self.erased();
-        match first_poll_from_outside(&node, load.clone(), value, origin, runtime.as_ref()) {
+        match first_step_from_outside(&node, load, value, origin, runtime.as_ref()) {
             Ok(written) => {
                 // There at once: one write, as `set` makes it. Nothing is, if its own code wrote the node and dropped it.
                 let mut written: Written = written.unwrap_or_default();
@@ -224,9 +223,7 @@ impl<K: NodeValue> ValueLocation<K> {
                 self.announce(&written);
             }
             Err(task) => {
-                let held: HeldWindows = node.visible_state_of(load.output).show_pending_for(&load);
                 self.announce(&Written::of_the_state(state));
-                batch::record_held_windows(held);
                 spawn(runtime.as_ref(), task, RuntimeOrphan::Drop);
             }
         }
