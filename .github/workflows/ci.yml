@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# A push to a work branch cancels the run of the push before it; every other run has a group of its own.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name == 'push' && !contains(fromJSON('["nightly", "research-and-development"]'), github.ref_name) && 'latest' || github.run_id }}
+  cancel-in-progress: true
+
 env:
   # The compile-fail cases' expected errors are tied to this rustc version.
   CARGO_TERM_COLOR: always
@@ -32,13 +37,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
-        suite: [tests, loom]
-        # Loom explores the memory model itself, so another architecture adds nothing to it.
+        # Loom's models run twice: as they are, and with every ready run in a task of its own, the path the fast path falls
+        # back to. Loom explores the memory model itself, so another architecture adds nothing to it.
+        suite: [tests, loom, "loom, no fast path"]
         exclude:
           - os: ubuntu-24.04-arm
             suite: loom
+          - os: ubuntu-24.04-arm
+            suite: loom, no fast path
           - os: macos-latest
             suite: loom
+          - os: macos-latest
+            suite: loom, no fast path
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -64,7 +74,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.suite }}
+          key: ${{ matrix.suite == 'tests' && 'tests' || 'loom' }}
 
       - name: Format
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
@@ -128,20 +138,12 @@ jobs:
           CARGO_TARGET_DIR: target/loom
 
       - name: Loom models
-        if: matrix.suite == 'loom'
+        if: matrix.suite != 'tests'
         run: cargo test -p lithia-test --test loom --release --locked
         env:
           RUSTFLAGS: --cfg lithia_loom
           CARGO_TARGET_DIR: target/loom
-
-      # Again with every ready run in a task of its own, the path the fast path falls back to.
-      - name: Loom models (no fast path)
-        if: matrix.suite == 'loom'
-        run: cargo test -p lithia-test --test loom --release --locked
-        env:
-          RUSTFLAGS: --cfg lithia_loom
-          CARGO_TARGET_DIR: target/loom
-          LITHIA_LOOM_FAST_PATH: off
+          LITHIA_LOOM_FAST_PATH: ${{ matrix.suite == 'loom' && 'on' || 'off' }}
 
   # The declared minimum (`rust-version`). The compile-fail cases' messages belong to rust-toolchain.toml's.
   msrv:
