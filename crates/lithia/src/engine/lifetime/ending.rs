@@ -18,13 +18,13 @@ use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::run_slot::RunSlot;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::constant;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support::counts::{add, count, end, flags_of, settle_later};
 use crate::engine::lifetime::support::edges::leave_maker;
 use crate::engine::lifetime::support::flags::{
     BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
 };
+use crate::engine::lifetime::{constant, last_item};
 use crate::engine::protocol;
 use crate::engine::run::emit::OwnValueGivenBy;
 use crate::engine::sync::AtomicU32;
@@ -190,5 +190,7 @@ pub(super) fn stop(node: &NodeRef) {
     leave_maker(node);
     protocol::lifecycle::retire(node);
     node.visible_state().drop_every_load().wake();
-    constant::let_go_of_what_a_run_needs(node);
+    let mut reached: Vec<NodeRef> = Vec::new();
+    constant::let_go_of_what_a_run_needs(node, &mut reached);
+    reached.iter().for_each(last_item::come_to_rest);
 }

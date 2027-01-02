@@ -168,6 +168,15 @@ pub(crate) fn delivered(reader: &NodeRef) {
 /// it back from, and it is a constant if nothing can change it any more. One marked to end with
 /// its next emission ends here if its work is over without one. With no lock held.
 pub(crate) fn come_to_rest(node: &NodeRef) {
+    let mut reached: Vec<NodeRef> = Vec::new();
+    look_at_rest(node, &mut reached);
+    while let Some(node) = reached.pop() {
+        look_at_rest(&node, &mut reached);
+    }
+}
+
+/// Does so for `node` alone, appending the nodes it leaves to look at.
+fn look_at_rest(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     ending::settle_at_rest(node);
     let seen: LastItems = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
@@ -185,7 +194,7 @@ pub(crate) fn come_to_rest(node: &NodeRef) {
         seen
     };
     drop(seen);
-    constant::settle_if_constant(node);
+    constant::settle_if_constant(node, reached);
 }
 
 /// The newest change of what `reader` reads of `parent`. Its disposal changed the state a disposed part shows, which is
