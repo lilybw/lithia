@@ -314,7 +314,7 @@ impl<K: NodeValue> ValueLocation<K> {
 
     /// Panics for a write that a disposed node refused; one to a node that has merely ended does nothing (spec §10.1).
     #[track_caller]
-    pub(crate) fn ghost_write_panic(&self) {
+    pub(crate) fn panic_if_ghost(&self) {
         if self.visible_state().is_ghost() {
             panic!("lithia: write to a disposed node ({})", self.site())
         }

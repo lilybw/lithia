@@ -12,8 +12,8 @@ releases carry part of 1.0.0's.
 
 v1.0.0 is the first release on crates.io, as `lithia-core`, since `lithia` is taken there; code names it
 `lithia`. From here lithia follows semantic versioning (README). Since v0.4.0, a TLA+ model of node
-lifetimes found five faults, all fixed; the open questions of v0.4.0 are decided; support takes no
-process-wide lock; and the spec is trimmed to what a reader of the design needs, with the validation cases,
+lifetimes found five faults, all fixed; the open questions of v0.4.0 are decided; support takes a
+process-wide lock for scoped and replaced nodes alone; and the spec is trimmed to what a reader of the design needs, with the validation cases,
 verification details, benchmark history and this changelog kept beside it. Versions are published from
 `nightly` by `publish.yml`, and pushes to `nightly` are no longer released.
 
@@ -391,6 +391,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 7.2, 10.1, 10.4, 11.4 | An end is final: a handle taken on a node that has ended holds its last value, and it never runs again, where it came back, and ran once more for what it had missed. A write to it does nothing, and `try_set` returns an error. A node disposed of in mid-run supports what it may write until that run's body is dropped | maintainer |
 | 10.1 | A node that its maker's next run replaced lives by handles, its own and its readers', as a scoped one does: a clock with only an unheld outside effect goes at once | TLA+ |
 | 10.2 | A scoped node that a held reader keeps supports what it writes: its last write no longer misses an unheld effect. A reader at work without a handle, or a capture, keeps it no more | TLA+ |
+| 10.1, 11.4 | Whether a handle holds a scoped or replaced node through its readers is looked for as its own last handle goes, one look at a time in the process | design review |
 | 12 | The trace event on an operation that counted rises is gone: a handle settles the one node it is taken on, and walks nowhere | design |
 | 10.5 | Fixed: a deep chain below a node that is disposed of overflowed a small stack, as each constant looked at its children within the call | review |
 

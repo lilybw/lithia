@@ -599,7 +599,7 @@ fn a_let_go_inside_an_update_closure() {
 }
 
 /// A fall from `k` settles a non-resilient child while the worker decides whether its parents fail
-/// it, under the child's scheduling lock and then its parent list's, which settling never takes.
+/// it, under the child's scheduling lock and then its parent list's, which settling takes with no other lock held.
 #[test]
 fn a_fall_alongside_a_resilience_decision() {
     check(|| {

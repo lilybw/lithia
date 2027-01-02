@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use lithia::{DerivedHandle, Metadata, Readable, SourceHandle, State, node};
 use lithia_test::until;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 
 use super::drops::Flags;
 
@@ -344,7 +344,8 @@ async fn a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output() {
     assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
-/// A scoped output nobody holds is disposed by a body that captured it: what it held back, another output supports.
+/// A scoped output that has ended is disposed of by a body that captured it, as its reader is still at work: what it held
+/// back, another output supports.
 #[lithia::test]
 async fn disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reader() {
     let base: usize = lithia::testing::live_nodes().await;
@@ -352,18 +353,27 @@ async fn disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reade
     let host = node!((x: u32, y: u32) {});
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
     drop(host);
+    let (gate, stage): (Arc<Semaphore>, Arc<Semaphore>) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let (passes, enters, disposed): (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) =
+        (gate.clone(), stage.clone(), stage.clone());
     let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
-    let d: DerivedHandle<()> = node!(|x, y| sees.store(*y.get(), Ordering::SeqCst));
+    let d: DerivedHandle<()> = node!(async |x, y| {
+        enters.add_permits(1);
+        passes.acquire().await.unwrap().forget();
+        sees.store(*y.get(), Ordering::SeqCst);
+    });
     let w: DerivedHandle<()> = node!(|a| {
         if *a.get() > 1 {
             lithia::dispose(x);
+            disposed.add_permits(1);
         }
     });
-    lithia::flush().await;
-    drop(x);
+    stage.acquire().await.unwrap().forget();
+    drop((x, d));
     a.set(2);
+    stage.acquire().await.unwrap().forget();
+    gate.add_permits(2);
     lithia::flush().await;
-    drop(d);
     assert_eq!(lithia::testing::live_nodes().await, base + 4, "the ghost still holds the reader back");
     y.set(9);
     until(|| count(&seen) == 9).await;

@@ -72,7 +72,7 @@ pub trait InPlaceMutable: Writable {
     /// Replaces the value with `f` of the current one, or returns `Err(DisposedError)`.
     fn __lithia_try_update(&self, f: impl FnOnce(&Self::Value) -> Self::Value) -> Result<(), DisposedError>;
     /// Panics as a write to a ghost does, if the node is one.
-    fn __lithia_ghost_write(&self);
+    fn __lithia_panic_if_ghost(&self);
 }
 
 impl<H: PlainHostHandle> sealed::Sealed for PlainNode<H> {}
@@ -158,8 +158,8 @@ impl<K: NodeValue> InPlaceMutable for PlainNode<SourceHandle<K>> {
     }
 
     #[track_caller]
-    fn __lithia_ghost_write(&self) {
-        self.place.ghost_write_panic()
+    fn __lithia_panic_if_ghost(&self) {
+        self.place.panic_if_ghost()
     }
 }
 
@@ -170,8 +170,8 @@ impl<K: NodeValue> InPlaceMutable for SourceHandle<K> {
     }
 
     #[track_caller]
-    fn __lithia_ghost_write(&self) {
-        self.node.inner.__lithia_ghost_write()
+    fn __lithia_panic_if_ghost(&self) {
+        self.node.inner.__lithia_panic_if_ghost()
     }
 }
 
@@ -327,7 +327,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Readable::changes(&self.inner)
     }
 
-    /// Replaces the node's value; every read sees it immediately. Panics on a ghost.
+    /// Replaces the node's value; every read sees it immediately. Panics on a ghost; does nothing on an ended node.
     #[track_caller]
     pub fn set(&self, value: <T::Inner as Writable>::Value)
     where
@@ -336,7 +336,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Writable::set(&self.inner, value);
     }
 
-    /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
+    /// Like `set`, but hands the value back in `Err(SetError(value))` on a ghost or a node that has ended.
     #[track_caller]
     pub fn try_set(&self, value: <T::Inner as Writable>::Value) -> Result<(), SetError<<T::Inner as Writable>::Value>>
     where
@@ -346,7 +346,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
     }
 
     /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
-    /// runtime. `page.node.load(fetch(url));`
+    /// runtime; does nothing on a node that has ended. `page.node.load(fetch(url));`
     #[track_caller]
     pub fn load(&self, future: impl IntoFuture<Output = <T::Inner as Writable>::Value, IntoFuture: Send + 'static>)
     where
@@ -355,7 +355,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Writable::load(&self.inner, future);
     }
 
-    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+    /// Like `load`, but drops the future and returns `Err(DisposedError)` on a ghost or a node that has ended.
     /// `if page.node.try_load(fetch(url)).is_err() { return; }`
     #[track_caller]
     pub fn try_load(
@@ -368,18 +368,18 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Writable::try_load(&self.inner, future)
     }
 
-    /// Replaces the node's value with `f(&old)` under its write lock. Panics on a ghost.
+    /// Replaces the node's value with `f(&old)` under its write lock. Panics on a ghost; does nothing on an ended node.
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&<T::Inner as Writable>::Value) -> <T::Inner as Writable>::Value)
     where
         T::Inner: InPlaceMutable,
     {
         if self.inner.__lithia_try_update(f).is_err() {
-            self.inner.__lithia_ghost_write();
+            self.inner.__lithia_panic_if_ghost();
         }
     }
 
-    /// Like `update`, but returns `Err(DisposedError)` instead of panicking.
+    /// Like `update`, but returns `Err(DisposedError)` on a ghost or a node that has ended.
     #[track_caller]
     pub fn try_update(
         &self,
@@ -391,7 +391,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         self.inner.__lithia_try_update(f)
     }
 
-    /// Mutates a copy of the node's value in place and publishes it. Panics on a ghost.
+    /// Mutates a copy of the node's value in place and publishes it, as `update` does.
     /// `history.node.modify(|v: &mut Vec<u32>| v.push(1));`
     #[track_caller]
     pub fn modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value))
@@ -402,7 +402,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         self.update(move |old: &<T::Inner as Writable>::Value| modified(old, f));
     }
 
-    /// Like `modify`, but returns `Err(DisposedError)` instead of panicking.
+    /// Like `modify`, but returns `Err(DisposedError)` on a ghost or a node that has ended.
     #[track_caller]
     pub fn try_modify(&self, f: impl FnOnce(&mut <T::Inner as Writable>::Value)) -> Result<(), DisposedError>
     where
@@ -412,8 +412,8 @@ impl<T: TraceableOrigin> NodeOf<T> {
         self.try_update(move |old: &<T::Inner as Writable>::Value| modified(old, f))
     }
 
-    /// Lets the node live by its handles alone, its sub-nodes' included, for every holder and for good, as the
-    /// handle's `scoped()` does, borrowing it ([spec §10.2]). `let rect = node!(w: 2u32, h: 3u32); rect.node.scope();`
+    /// Lets the node live by its handles alone, its sub-nodes' and its readers' included, for good, as the handle's
+    /// `scoped()` does, borrowing it ([spec §10.2]). `let rect = node!(w: 2u32, h: 3u32); rect.node.scope();`
     ///
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     pub fn scope(&self)

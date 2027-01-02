@@ -321,3 +321,57 @@ async fn a_body_that_disposes_of_its_own_node_lets_go_of_what_it_writes_as_it_re
     source.set(1);
     until(|| Arc::strong_count(&on_total) == 1).await;
 }
+
+/// Clones the handle in its slot as it drops, and notes what that reads.
+#[derive(Default)]
+struct ClonesAsItDrops {
+    handle: OnceLock<DerivedHandle<u32>>,
+    read: AtomicU32,
+}
+
+/// The value of a node that reads the one in the slot.
+#[derive(Default)]
+struct ValueOfAReader(Arc<ClonesAsItDrops>);
+
+impl Drop for ValueOfAReader {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.handle.get().cloned() {
+            self.0.read.store(*handle.get(), Ordering::SeqCst);
+        }
+    }
+}
+
+/// A scoped node ends, and frees a reader whose value clones a handle on it as it drops.
+async fn end_a_node_whose_reader_clones_its_handle() {
+    let s: SourceHandle<u32> = node!(1);
+    let x: DerivedHandle<u32> = node!(|s| *s.get()).scoped();
+    let lent: Arc<ClonesAsItDrops> = Arc::default();
+    let clones: Arc<ClonesAsItDrops> = lent.clone();
+    let _ = node!(|x| {
+        let _ = x.get();
+        Arc::new(ValueOfAReader(clones.clone()))
+    });
+    lithia::flush().await;
+    // A handle an async block holds, and lends, anchors nothing: its clone does.
+    let (slot, held): (Arc<ClonesAsItDrops>, DerivedHandle<u32>) = (lent.clone(), x.clone());
+    let _lender: SourceHandle<u32> = node!(async move {
+        let _ = slot.handle.set(held);
+        std::future::pending::<u32>().await
+    });
+    until(|| lent.handle.get().is_some()).await;
+    drop(x);
+    until(|| lent.read.load(Ordering::SeqCst) == 1).await;
+}
+
+#[test]
+fn a_value_freed_as_a_node_ends_may_clone_a_handle_on_it() {
+    let (done, ended): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    // A thread that waits for itself never ends: the test then fails and leaves it behind.
+    std::thread::spawn(move || {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        runtime.block_on(end_a_node_whose_reader_clones_its_handle());
+        let _ = done.send(());
+    });
+    ended.recv_timeout(std::time::Duration::from_secs(20)).expect("the thread that ends the node waits for itself");
+}

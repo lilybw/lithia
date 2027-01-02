@@ -97,7 +97,7 @@ scope's live count.
 
 A fault-injection (FI) test injects one known error into the code and names a test that must then fail: the
 FI test is caught if that test fails, and missed if it still passes. `.github/scripts/fault_injection.py`
-keeps each as code (an id, what it breaks, the text it replaces and the test), 210 of them for the engine,
+keeps each as code (an id, what it breaks, the text it replaces and the test), 213 of them for the engine,
 and `tla_fault_injection.py` keeps 228 for the TLA+ specs, each caught by a model (above).
 
 - Scope: the core of the engine only, `crates/lithia/src/engine` and the TLA+ specs of scheduling and

@@ -120,12 +120,12 @@ None.
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
-  by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
-  of `op.rs` and `rise.rs` below are as the rc.3 reviews left them.
-- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 13 generated faults. `release_parents`
+  by the lookup that found the first and again as the second joined its creator; it is reported once now. The group
+  of `op.rs` below is as the rc.3 review left it.
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 12 generated faults. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
-  `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
+  `keep_to_end` (6: a support's reference dropped at once
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.

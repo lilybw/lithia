@@ -63,9 +63,6 @@ fn end_scheduling(sched: &mut SchedulingState) -> EndedScheduling {
             tokens.push(entry.window);
         }
         if let Some(slot) = runs.run_in_flight.take() {
-            // Woken, a parked run finds its node gone and drops its future, captures included.
-            slot.control.cancel();
-            slot.control.wake();
             for served in slot.served {
                 tokens.add(served.window, served.tokens);
             }
