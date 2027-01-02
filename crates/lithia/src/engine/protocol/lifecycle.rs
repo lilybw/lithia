@@ -31,7 +31,7 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{
     OwnItem, ServedPropagationWindows, deliver_beside_the_runs, deliver_children, deliver_into,
 };
-use crate::engine::protocol::link::{Standing, standing};
+use crate::engine::protocol::link::is_gated;
 use crate::engine::protocol::propagate::{
     Causes, Seed, brought_since, entry_carry, fail_by_parents, parent_failures, rerun_in_child_window, settle,
     settle_input_that_waited, whole_propagation_windows_wait,
@@ -57,17 +57,11 @@ pub(crate) fn start_run(
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         let sched: &mut SchedulingState = &mut guard;
         sched.queued = false;
-        let standing: Standing =
-            if sched.body_run_state().run_in_flight.is_some() || node.lifetime().creator().is_none() {
-                Standing::Free
-            } else {
-                standing(node, creator.as_ref())
-            };
         // A `batches: WHOLE` node framed again meanwhile starts once that propagation window is ready too; a gated one,
         // which its creator decides first, once the creator has moved on.
         let waits: bool = sched.body_run_state().run_in_flight.is_some()
             || whole_propagation_windows_wait(node.as_node(), sched)
-            || standing == Standing::Gated;
+            || (node.lifetime().creator().is_some() && is_gated(node, creator.as_ref()));
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);

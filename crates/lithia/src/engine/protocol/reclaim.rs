@@ -126,7 +126,6 @@ pub(crate) fn unclaim(node: &NodeRef) {
 
 /// Its creator's run has reclaimed `node`, refreshed if need be: it may run again (spec §7.2).
 pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
-    node.as_node().lifetime().set_undecided(false);
     let erased: NodeRef = node.clone();
     after_unlock::resume(&erased);
 }

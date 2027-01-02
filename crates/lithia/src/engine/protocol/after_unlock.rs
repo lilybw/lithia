@@ -266,8 +266,10 @@ pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
     queue
 }
 
-/// Starts a gated node again, if it has work left (spec §7.2, Creator order).
+/// Starts a node that waited for its creator again, if it has work left, once it is decided, and settled if let go of
+/// (spec §7.2, Creator order).
 pub(crate) fn resume(node: &NodeRef) {
+    node.lifetime().set_undecided(false);
     if queue_if_runnable(node) {
         let mut work: AfterUnlock = AfterUnlock::default();
         work.spawns.push(node.clone());

@@ -87,6 +87,8 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let mut told_of_the_mark: Vec<Waker> = Vec::new();
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let mut settled: Settled = Settled::GoesOn;
+    // Of two threads that each change what is read from here on, one sees both.
+    seq_cst_handshake();
     let outputs: std::ops::Range<u32> = 0..node.outputs().len() as u32;
     outputs.clone().for_each(|index: u32| end_output_if_over(node, index, reached, &mut dropped));
     let has_no_handle = || -> bool { lifetime.anchors.load(Ordering::SeqCst) == 0 };

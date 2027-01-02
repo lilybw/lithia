@@ -344,6 +344,36 @@ fn a_handle_comes_as_a_scoped_parent_goes() {
     a_handle_comes_as_its_node_is_let_go_of(false);
 }
 
+/// A body scopes a node it captured as the last outside handle of that node drops: what depends on it stops, whichever
+/// came first (spec §10.2).
+#[test]
+fn a_node_is_scoped_as_its_last_handle_drops() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (price, scopes_now): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| (node!(0), node!(0)));
+        scope.batch(|| {
+            let _: DerivedHandle<u32> = node!(|price| *price.get());
+        });
+        scope.flush();
+        while model::run_one() {}
+        let scopes: DerivedHandle<()> = scope.batch(|| {
+            let price: SourceHandle<u32> = price.clone();
+            node!(|scopes_now| {
+                let _ = scopes_now.get();
+                price.node.scope();
+            })
+        });
+        let runs: loom::thread::JoinHandle<()> = worker(1);
+        drop(price);
+        runs.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        // `price`, which the body captured, the body's node and what it reads.
+        assert_eq!(scope.live(), 3, "the reader outlived the handles of the scoped node it depends on");
+        drop(scopes);
+    });
+}
+
 /// A handle comes on a reader as its last one goes: it holds the scoped node read, whose own handle goes after both
 /// (spec §10.1, §10.2).
 #[test]
