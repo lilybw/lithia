@@ -388,6 +388,11 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 3.6, 7.3, 7.6, 13 | A run takes the first step of each future it was handed, before it delivers, so values there at once reach a child together (Case CW). Two futures of one body that block in their first step block one after another, and one that isn't ready is polled twice as it starts | design review |
 | 8, 10.1 | Fixed: an async block that ended just as a write overtook it kept the nodes it had created until its node went | loom models |
 | 7.2, 11.3 | Fixed: many writes in a row while a run was at work took time with the square of their number, in release builds too (40,000 took 14 s), and so did a `batches: WHOLE` node waiting under lasting input. A run's propagation windows are kept in window order and found by binary search, so a run serving several takes the oldest one's scope; debug builds check the scheduling invariants only in lithia's own tests and with `test-util` | measurement |
+| 7.2, 10.1, 10.4, 11.4 | An end is final: a handle taken on a node that has ended holds its last value, and it never runs again, where it came back, and ran once more for what it had missed. A write to it does nothing, and `try_set` returns an error. A node disposed of in mid-run supports what it may write until that run's body is dropped | maintainer |
+| 10.1 | A node that its maker's next run replaced lives by handles, its own and its readers', as a scoped one does: a clock with only an unheld outside effect goes at once | TLA+ |
+| 10.2 | A scoped node that a held reader keeps supports what it writes: its last write no longer misses an unheld effect. A reader at work without a handle, or a capture, keeps it no more | TLA+ |
+| 12 | The trace event on an operation that counted rises is gone: a handle settles the one node it is taken on, and walks nowhere | design |
+| 10.5 | Fixed: a deep chain below a node that is disposed of overflowed a small stack, as each constant looked at its children within the call | review |
 
 ## 0.4.0
 

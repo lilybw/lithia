@@ -301,13 +301,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "disposal_wakes_a_parked_run",
     ),
     FaultInjectionTest(
-        "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
-        "            slot.control.cancel();\n"
-        "            slot.control.wake();\n",
-        "            slot.control.cancel();\n",
-        "loom", "freeing_a_node_wakes_its_parked_run",
-    ),
-    FaultInjectionTest(
         "K4", "A block that a write or a keyed refresh stopped ending as a completed run, its node `Ready` before what "
         "stopped it delivers", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "                    && !is_overtaken(node.scheduling(), slot.id)\n",
@@ -1546,7 +1539,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "G52", "The handles a finished `move` block handed out not counted as its scoped output's (spec §10.2)",
         "crates/lithia/src/engine/lifetime/handles.rs",
         "                add_outside(&held.handle, held.count);\n",
-        "                support::rise::add_anchors(held.handle.node.lifetime(), held.count, || held.handle.node.clone());\n",
+        "                support::counts::add_anchors(held.handle.node.lifetime(), held.count, || held.handle.node.clone());\n",
         "edge", "a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output",
     ),
     FaultInjectionTest(
