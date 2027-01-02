@@ -1429,7 +1429,8 @@ async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
         a.set(10);
         settled(&next).await;
         settled(&writer).await;
-        assert_eq!((*next.get(), *writer.node.state().get()), (2 * *a.get(), State::Ready));
+        // The writer wrote once, and the rerun that it was cut for leaves `a` alone.
+        assert_eq!((*a.get(), *next.get(), *writer.node.state().get()), (21, 42, State::Ready));
     }
 }
 
