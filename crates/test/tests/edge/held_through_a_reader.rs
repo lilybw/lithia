@@ -298,3 +298,27 @@ async fn what_a_run_writes_after_its_node_was_disposed_of_reaches_the_effect_on_
     lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, nodes);
 }
+
+/// A body that disposes of its own node holds up what it may write until it returns, and no longer, though it runs where its
+/// parent's run ends and a handle stays on the node (spec §10.4, §11.4).
+#[lithia::test]
+async fn a_body_that_disposes_of_its_own_node_lets_go_of_what_it_writes_as_it_returns() {
+    let (own, on_total): (Arc<Mutex<Option<DerivedHandle<()>>>>, Arc<()>) = (Arc::default(), Arc::default());
+    let (finds_own, captured): (Arc<Mutex<Option<DerivedHandle<()>>>>, Arc<()>) = (own.clone(), on_total.clone());
+    let total: SourceHandle<u32> = node!(1);
+    node!(|total| {
+        let _: (&Arc<()>, u32) = (&captured, *total.get());
+    });
+    let source: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|source| *source.get() * 2);
+    let save: DerivedHandle<()> = node!(|doubled| {
+        total.set(*doubled.get());
+        let own: Option<DerivedHandle<()>> = finds_own.lock().unwrap().clone();
+        own.iter().for_each(dispose);
+    });
+    drop((captured, total));
+    lithia::flush().await;
+    *own.lock().unwrap() = Some(save);
+    source.set(1);
+    until(|| Arc::strong_count(&on_total) == 1).await;
+}

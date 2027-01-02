@@ -365,6 +365,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
     // A synchronous body ends within its first poll, so nothing is left to wake.
     let (_, closes): (Poll<()>, PropagationWindowTokens) =
         task.poll_run(&mut Context::from_waker(Waker::noop()), step_work);
+    task.body_is_gone();
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
     *ended_control = Some(task.control.clone());
