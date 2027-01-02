@@ -242,9 +242,9 @@ async fn case_au_an_effect_on_nothing_held_sees_the_last_write() {
 /// What Case AV's body sends out.
 type Sent = (Accessor<u32>, Accessor<u32>);
 
-/// Case AV: support returns through a handle a body sends out, and passes through a node let go of (spec §10.1).
+/// Case AV: a handle a body sends out on a node that has ended holds its last value, and holds nothing else (spec §10.1).
 #[lithia::test]
-async fn case_av_support_returns_through_a_sent_handle() {
+async fn case_av_a_sent_handle_on_a_node_that_has_ended_holds_its_last_value() {
     // A write that arrives through the accessor sent out isn't checked: an async block outside any body may still change its
     // node, so support would never let go of `m`. `x` is therefore a memo of `p`, which can change no more once `p` has gone.
     let trigger: SourceHandle<bool> = node!(false);
@@ -266,7 +266,7 @@ async fn case_av_support_returns_through_a_sent_handle() {
     lithia::flush().await;
     assert_eq!(*w1_seen.get(), 2);
     drop((x, p));
-    // `x`'s watcher is freed; `m` is let go of, and held, as `x` and `p` are.
+    // `x`'s watcher is freed; `x` and `m` have ended, and are captured.
     assert_eq!(lithia::testing::live_nodes().await, base + 4);
     trigger.set(true);
     let (xa, ma): Sent = sent.recv().await.unwrap();
@@ -276,10 +276,10 @@ async fn case_av_support_returns_through_a_sent_handle() {
     drop(ma);
     lithia::flush().await;
     assert_eq!((*w2_seen.get(), *below_seen.get()), (2, 20));
-    assert_eq!(lithia::testing::live_nodes().await, base + 7);
-    drop(s); // a fall from `s`: support still reaches the node below `m` through `m`, held again since `xa` anchors `x`
+    assert_eq!(lithia::testing::live_nodes().await, base + 6, "the node on `xa` alone has run, and is freed");
+    drop(s); // nothing but `s` could change the node below `m`
     lithia::flush().await;
-    assert_eq!(lithia::testing::live_nodes().await, base + 7);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     drop(xa);
     assert_eq!(lithia::testing::live_nodes().await, base + 4);
 }
@@ -487,9 +487,10 @@ async fn case_bp_a_handle_moved_out_of_a_block() {
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
-/// Case BQ: an anchor's return holds again what support let go of while something kept it alive (spec §10.1).
+/// Case BQ: an anchor on a node that has ended, which a body kept in memory, holds its last value and brings back nothing
+/// that read it (spec §10.1).
 #[lithia::test]
-async fn case_bq_an_anchor_returns() {
+async fn case_bq_an_anchor_brings_no_ended_node_back() {
     let go: SourceHandle<u32> = node!(0);
     let slot: Arc<Mutex<Option<Accessor<u32>>>> = Arc::new(Mutex::new(None));
     let base: usize = lithia::testing::live_nodes().await;
@@ -507,11 +508,11 @@ async fn case_bq_an_anchor_returns() {
     })
     .scoped();
     lithia::flush().await;
-    drop((e, d, p)); // support lets go of `d` and `e`
-    go.set(1); // `d` is an anchor again: support holds `d` and `e` again
+    drop((e, d, p)); // `d` and `e` have ended
+    go.set(1); // `d` has a handle again
     lithia::flush().await;
     drop(w);
-    assert_eq!(lithia::testing::live_nodes().await, base + 3);
-    slot.lock().unwrap().take();
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "`e` is freed; `d` is held, and what it read");
+    assert_eq!(slot.lock().unwrap().take().map(|d: Accessor<u32>| *d.get()), Some(1));
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
