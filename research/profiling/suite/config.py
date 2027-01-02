@@ -59,12 +59,12 @@ PHASES: list[tuple[str, str]] = [
     ("flush and scope wait", r"lithia::api::(free::)?flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
     ("write: delivery and framing walk", r"(handles|api::handle)::(SourceNode|SourceHandle)<.*>>::(set|modify|try_modify|update)|(Node|Place|ValueLocation)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
                                          r"|deliver::deliver_into|propagate::frame|(Sched|SchedulingStateRecord<.*?>)>::open_entry|deliver::deliver_framed|frame_child"
-                                         r"|wave_under_way|chain_root|written_children|upgrade_nodes|upgrade_sorted"),
+                                         r"|wave_under_way|chain_root|written_children|upgrade_sorted"),
     ("value storage and equality", r"Node<.*?>>::publish|Node<.*?>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),
     ("run end", r"lifecycle::finalize|lifecycle::end_first_poll|lifecycle::end_poll"),
     ("run start", r"lifecycle::start_run|lifecycle::begin_run|(Entries|OpenEntriesByPropagationWindow)>::take_where"),
     ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
-                            r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
+                            r"|propagate::join_run|parents_changed_since|address_releases|release_served|deliver_children|entry_carry|carry_published"),
     ("delivery after a poll", r"lifecycle::after_poll"),
     ("gathered work (AfterUnlock)", r"protocol::(work|after_unlock)::|lithia::protocol::work::Work"
                                     r"|drop_glue::<lithia::(engine::)?protocol::(work|after_unlock)"),
