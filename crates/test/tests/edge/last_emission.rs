@@ -231,6 +231,154 @@ async fn a_node_ends_as_the_load_it_awaits_lands() {
     until_live(base).await;
 }
 
+/// Who hands over the load of [`emits_in_its_first_step`].
+#[derive(Clone, Copy, Debug)]
+enum HandedOverBy {
+    Body,
+    LoadOfAnOutput,
+}
+
+/// A node whose load, handed over as `given` opens, emits `city * 10` in its first step and gives `city * 10 + 1` as `fetched`
+/// opens; `ended` counts the loads that are gone.
+fn emits_in_its_first_step(
+    by: HandedOverBy,
+    city: &SourceHandle<u32>,
+    given: &Arc<Semaphore>,
+    fetched: &Arc<Semaphore>,
+    ended: &Arc<AtomicUsize>,
+) -> Accessor<u32> {
+    let (given, fetched, ended): (Arc<Semaphore>, Arc<Semaphore>, Arc<AtomicUsize>) =
+        (given.clone(), fetched.clone(), ended.clone());
+    match by {
+        HandedOverBy::Body => {
+            let price: DerivedHandle<u32> = node!(async |city| {
+                let (value, fetched): (u32, Arc<Semaphore>) = (*city.get() * 10, fetched.clone());
+                let ends: NotesItsDrop = NotesItsDrop(ended.clone());
+                given.acquire().await.unwrap().forget();
+                emit {
+                    node: async move {
+                        let _ends: NotesItsDrop = ends;
+                        emit { node: value };
+                        fetched.acquire().await.unwrap().forget();
+                        value + 1
+                    },
+                };
+            });
+            price.accessor()
+        }
+        HandedOverBy::LoadOfAnOutput => {
+            let price = node!(|city| (rate: u32) {
+                let (value, given): (u32, Arc<Semaphore>) = (*city.get() * 10, given.clone());
+                let (fetched, ends): (Arc<Semaphore>, NotesItsDrop) = (fetched.clone(), NotesItsDrop(ended.clone()));
+                emit {
+                    rate: async move {
+                        given.acquire().await.unwrap().forget();
+                        emit {
+                            node: async move {
+                                let _ends: NotesItsDrop = ends;
+                                emit { node: value };
+                                fetched.acquire().await.unwrap().forget();
+                                value + 1
+                            },
+                        };
+                        5
+                    },
+                };
+            });
+            price.node.handle().accessor()
+        }
+    }
+}
+
+/// What a load emits in its first step is an emission as any other: a node let go of ends with it, and the load goes.
+#[lithia::test]
+async fn a_node_ends_with_what_its_load_emits_in_its_first_step() {
+    ends_with_the_first_item(HandedOverBy::Body).await;
+}
+
+/// So it does where the code of another load hands that one over, in a later step.
+#[lithia::test]
+async fn a_node_ends_with_what_a_load_handed_over_by_another_emits_in_its_first_step() {
+    ends_with_the_first_item(HandedOverBy::LoadOfAnOutput).await;
+}
+
+/// Lets go of the node of [`emits_in_its_first_step`] before its load is given, and sees it end with the load's first item.
+async fn ends_with_the_first_item(by: HandedOverBy) {
+    let base: usize = lithia::testing::live_nodes().await;
+    let (given, fetched): (Arc<Semaphore>, Arc<Semaphore>) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let ended: Arc<AtomicUsize> = Arc::default();
+    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let sees: Arc<Mutex<Vec<u32>>> = seen.clone();
+    let city: SourceHandle<u32> = node!(1);
+    let price: Accessor<u32> = emits_in_its_first_step(by, &city, &given, &fetched, &ended);
+    node!(|price| sees.lock().unwrap().push(*price.get()));
+    lithia::flush().await;
+    drop((city, price));
+    lithia::flush().await;
+    given.add_permits(1);
+    until(|| seen.lock().unwrap().contains(&10)).await;
+    // Lets the load go on, if the node has not ended.
+    lithia::flush().await;
+    fetched.add_permits(1);
+    until(|| ended.load(Ordering::SeqCst) == 1).await;
+    until_live(base).await;
+    assert_eq!(*seen.lock().unwrap(), [0, 10]);
+}
+
+/// A node let go of once it has given what its load emitted in its first step has yet to emit: it ends with the load's value.
+#[lithia::test]
+async fn a_node_let_go_of_after_its_loads_first_step_awaits_the_load() {
+    for by in [HandedOverBy::Body, HandedOverBy::LoadOfAnOutput] {
+        let base: usize = lithia::testing::live_nodes().await;
+        let (given, fetched): (Arc<Semaphore>, Arc<Semaphore>) =
+            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0)));
+        let ended: Arc<AtomicUsize> = Arc::default();
+        let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let sees: Arc<Mutex<Vec<u32>>> = seen.clone();
+        let city: SourceHandle<u32> = node!(1);
+        let price: Accessor<u32> = emits_in_its_first_step(by, &city, &given, &fetched, &ended);
+        node!(|price| sees.lock().unwrap().push(*price.get()));
+        until(|| seen.lock().unwrap().contains(&10)).await;
+        drop((city, price));
+        lithia::flush().await;
+        assert_eq!(ended.load(Ordering::SeqCst), 0, "{by:?}");
+        fetched.add_permits(1);
+        until_live(base).await;
+        assert_eq!(seen.lock().unwrap().last(), Some(&11), "{by:?}");
+    }
+}
+
+/// What its body emits beside a load it hands over is not the last: the node ends with the load's value.
+#[lithia::test]
+async fn a_node_awaits_the_load_its_body_hands_over_after_an_emit() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let (given, fetched): (Arc<Semaphore>, Arc<Semaphore>) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let (gives, fetches, sees): (Arc<Semaphore>, Arc<Semaphore>, Arc<Mutex<Vec<u32>>>) =
+        (given.clone(), fetched.clone(), seen.clone());
+    let city: SourceHandle<u32> = node!(1);
+    let price: DerivedHandle<u32> = node!(async |city| {
+        let (value, fetched): (u32, Arc<Semaphore>) = (*city.get() * 10, fetches.clone());
+        gives.acquire().await.unwrap().forget();
+        emit { node: value };
+        emit {
+            node: async move {
+                fetched.acquire().await.unwrap().forget();
+                value + 1
+            },
+        };
+    });
+    node!(|price| sees.lock().unwrap().push(*price.get()));
+    lithia::flush().await;
+    drop((city, price));
+    lithia::flush().await;
+    given.add_permits(1);
+    until(|| *seen.lock().unwrap() == [0, 10]).await;
+    fetched.add_permits(1);
+    until_live(base).await;
+    assert_eq!(*seen.lock().unwrap(), [0, 10, 11]);
+}
+
 /// A run owed to a node nothing reached goes on as what asked for it goes again: the node ends with it.
 #[lithia::test]
 async fn a_node_ends_with_the_run_it_owed() {

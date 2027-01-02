@@ -380,7 +380,7 @@ impl SchedulingState {
         self.run_slot().is_some()
             || self.next_run_is_due(node)
             || last_item::awaits_a_loss(self)
-            || self.awaits_a_load(node, None)
+            || self.awaits_a_load(node, None, 0)
     }
 
     /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
@@ -397,10 +397,10 @@ impl SchedulingState {
             || last_item::owes_a_last_item(node, self)
     }
 
-    /// Whether `node`, whose state this is, awaits a load besides `landing`.
-    pub(crate) fn awaits_a_load(&self, node: &dyn AnyNode, landing: Option<&Arc<Load>>) -> bool {
-        node.every_visible_state().any(|visible: &VisibleState| visible.awaits_a_load(landing))
-            || node.lifetime().loads_landing.load(Ordering::SeqCst) > u32::from(landing.is_some())
+    /// Whether `node`, whose state this is, awaits a load besides `gave`, or more than `landing` are landing.
+    pub(crate) fn awaits_a_load(&self, node: &dyn AnyNode, gave: Option<&Arc<Load>>, landing: u32) -> bool {
+        node.every_visible_state().any(|visible: &VisibleState| visible.awaits_a_load(gave))
+            || node.lifetime().loads_landing.load(Ordering::SeqCst) > landing
     }
 
     /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that

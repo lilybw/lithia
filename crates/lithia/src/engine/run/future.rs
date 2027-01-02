@@ -25,7 +25,9 @@ use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::emit::{self, EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy};
+use crate::engine::run::emit::{
+    self, EmitCollector, OwnValueGivenBy, PolledEmits, RunOfBody, Write, Written, WrittenBy,
+};
 use crate::engine::run::limit::TimeForLastEmission;
 use crate::engine::run::load::{FirstSteps, LoadOrigin, UnstartedLoad, start_tasks, take_first_steps};
 use crate::engine::{context, protocol};
@@ -192,7 +194,7 @@ impl<K: NodeValue> RunFuture<K> {
                         batch: frame.take_batch(),
                         outcome: protocol::lifecycle::end_by_panic(node, control, &panic_message(&*panic)),
                         newest: Stamp::NONE,
-                        own_value: false,
+                        own_value: None,
                         since: ids::now(),
                         made_in: Vec::new(),
                     };
@@ -223,7 +225,7 @@ impl<K: NodeValue> RunFuture<K> {
         // What it emits just as its time is over still counts.
         let time_is_over: bool = matches!(polled, Ok(PollOutcome::Suspended { .. })) && time.is_over(node, cx);
         if time_is_over {
-            if !emits.own_value {
+            if emits.own_value.is_none() {
                 crate::engine::diag::stopped_without_last_emission(node.identity().site);
             }
             polled = Ok(PollOutcome::Ended);
@@ -280,8 +282,11 @@ fn end_poll(
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
-    let ended: Option<PropagationWindowTokens> =
-        if at_once { protocol::lifecycle::end_first_poll(node, control, (newest, since), work) } else { None };
+    let ended: Option<PropagationWindowTokens> = if at_once {
+        protocol::lifecycle::end_first_poll(node, control, (newest, since), own_value.as_ref(), work)
+    } else {
+        None
+    };
     let closes: PropagationWindowTokens = ended.unwrap_or_else(|| {
         let batch: Batch = batch.unwrap_or_default();
         let polled: PolledBody = PolledBody { batch, outcome, newest, own_value, since, made_in };
@@ -322,7 +327,7 @@ fn poll_body<K: NodeValue>(
                     Ok(written) => {
                         emits.newest =
                             emits.newest.max(written.and_then(|written: Written| written.landed).unwrap_or_default());
-                        emits.own_value = true;
+                        emits.own_value = Some(OwnValueGivenBy::Body);
                         Ok(PollOutcome::Ended)
                     }
                     Err(panic) => Err(panic),

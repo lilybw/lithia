@@ -30,7 +30,9 @@ use crate::engine::lifetime::{ending, last_item};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{OwnItem, ServedPropagationWindows, deliver_beside_the_runs, served_by};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
+use crate::engine::run::emit::{
+    EmitCollector, OwnValueGivenBy, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value,
+};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
 use crate::engine::run::limit::TimeForLastEmission;
 use crate::testing::run_tasks::RunTaskReference;
@@ -188,24 +190,25 @@ pub(crate) fn start_without_a_run(node: &NodeRef, loads: Vec<UnstartedLoad>) {
     let origin: Arc<LoadOrigin> = Arc::new(LoadOrigin { run: Some(run), scope, windows, writer });
     let polled: PolledEmits = PolledEmits { loads, ..PolledEmits::default() };
     let _context: Option<EnterGuard<'_>> = node.identity().runtime().map(Handle::enter);
-    deliver(node, &origin, None, polled, Batch::default(), ids::now()).close();
+    let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
+    deliver(node, &origin, polled, Batch::default(), ids::now()).close();
 }
 
-/// Ends a poll that began at `since` and did `polled` and `batch`, of `landing`, a load of `node` made at `origin`, or of no
-/// load: takes the first steps of what it handed over, delivers what they all did, and starts the tasks of those that go
-/// on; tokens for the caller to close once it holds no strong reference to the node.
+/// Ends a poll that began at `since` and did `polled` and `batch`, for loads of `node` made at `origin`, one of which its
+/// caller counts as landing: takes the first steps of what it handed over, delivers what they all did, and starts the tasks
+/// of those that go on; tokens for the caller to close once it holds no strong reference to the node.
 fn deliver(
     node: &NodeRef,
     origin: &Arc<LoadOrigin>,
-    landing: Option<&Arc<Load>>,
     mut polled: PolledEmits,
     mut batch: Batch,
     since: Stamp,
 ) -> PropagationWindowTokens {
     let FirstSteps { go_on, made_in }: FirstSteps = take_first_steps(node, origin, &mut polled, &mut batch);
     let run: Option<RunId> = origin.run.as_ref().map(|run: &Arc<RunControl>| run.id());
-    let is_last: bool =
-        polled.own_value && ending::note_emission(node.as_node(), &node.scheduling().lock(), run, landing);
+    let is_last: bool = polled.own_value.as_ref().is_some_and(|given_by: &OwnValueGivenBy| {
+        ending::note_emission(node.as_node(), &node.scheduling().lock(), run, Some(given_by), 1)
+    });
     let item: Option<OwnItem<'_>> = polled.emitted.then(|| {
         if node.stabilize().is_some() {
             node.wake_state_streams();
@@ -240,7 +243,7 @@ pub(crate) fn first_step_from_outside(
     let mut task: Box<LoadTask> = LoadTask::new(node, runtime, (load, value), origin, None);
     let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
     let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
-    // Of no body, it has no emits.
+    // Of no body, it emits nothing beside what it wrote.
     let (step, _): (Poll<Option<Written>>, PolledEmits) = task.first_step(node);
     batch::record_batch(task.frame.take_batch());
     match step {
@@ -344,11 +347,15 @@ impl LoadTask {
                 let _paused: fast_path::FastPathPaused = fast_path::pause();
                 catch_unwind(AssertUnwindSafe(|| value.as_mut().poll(cx)))
             };
-            let emits: PolledEmits = sink.map(EmitCollector::finish).unwrap_or_default();
+            let mut emits: PolledEmits = sink.map(EmitCollector::finish).unwrap_or_default();
             let written: Poll<Option<Written>> = match polled {
                 Ok(polled) => polled.map(|value: Option<AnyValue>| self.land(node, value)),
                 Err(panic) => Poll::Ready(self.fail(node, panic_message(&*panic))),
             };
+            let landed: bool = matches!(&written, Poll::Ready(Some(written)) if written.landed.is_some());
+            if landed && self.load.output.is_none() {
+                emits.own_value = Some(OwnValueGivenBy::Load(self.load.clone()));
+            }
             (written, emits)
         });
         if polled.0.is_pending() {
@@ -372,7 +379,6 @@ impl LoadTask {
     fn gave(&self, written: Option<Written>, polled: &mut PolledEmits) {
         if let Some(written) = written {
             polled.emitted = true;
-            polled.own_value |= written.landed.is_some() && self.load.output.is_none();
             polled.take_in(written);
         }
     }
@@ -389,12 +395,11 @@ impl LoadTask {
             // What it gave is an item of its body's, which makes nobody a writer; its emits are too (spec §7.4).
             self.gave(written, &mut polled);
         } else if let Some(written) = written {
-            polled.own_value = written.landed.is_some() && self.load.output.is_none();
             context::entered(&self.frame, || {
                 batch::record_write(node, written.landed.unwrap_or_default(), written.sub_nodes(self.load.output));
             });
         }
-        deliver(node, &self.origin, Some(&self.load), polled, self.frame.take_batch(), since)
+        deliver(node, &self.origin, polled, self.frame.take_batch(), since)
     }
 
     fn poll_load(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
@@ -425,7 +430,7 @@ impl LoadTask {
         // What it gives just as its time is over still counts.
         let time_is_over: bool = polled.is_pending() && self.time.is_over(node, cx);
         if time_is_over {
-            if !emits.own_value {
+            if emits.own_value.is_none() {
                 diag::stopped_without_last_emission(node.site_of(self.load.output));
             }
             self.value = None;

@@ -36,6 +36,7 @@ use crate::engine::protocol::propagate::{
     settle_input_that_waited, whole_propagation_windows_wait,
 };
 use crate::engine::run::control::RunControl;
+use crate::engine::run::emit::OwnValueGivenBy;
 use crate::engine::sync::MutexGuard;
 
 /// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
@@ -205,8 +206,8 @@ pub(crate) struct PolledBody {
     pub(crate) outcome: PollOutcome,
     /// The newest stamp the items of the poll took, or none.
     pub(crate) newest: Stamp,
-    /// Whether it emitted the node's own value, changed or not.
-    pub(crate) own_value: bool,
+    /// What gave the node's own value last in it, changed or not; none if nothing did.
+    pub(crate) own_value: Option<OwnValueGivenBy>,
     /// The version clock as the poll began: its items changed after it.
     pub(crate) since: Stamp,
     /// The windows that what it handed over was made in, for a run torn down meanwhile; none if it handed nothing over.
@@ -258,8 +259,8 @@ pub(crate) fn after_poll(
                 // a load under way; a run superseded meanwhile, or a block a keyed refresh replaced, leaves its
                 // successor to show either (spec §7.6).
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
-                    if (own_value || !matches!(outcome, PollOutcome::Suspended { .. }))
-                        && ending::note_emission(node.as_node(), &guard, Some(control.id()), None)
+                    if (own_value.is_some() || !matches!(outcome, PollOutcome::Suspended { .. }))
+                        && ending::note_emission(node.as_node(), &guard, Some(control.id()), own_value.as_ref(), 0)
                     {
                         work.ends = Some(node.clone());
                     }
@@ -387,6 +388,7 @@ pub(crate) fn end_first_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
     (own_stamp, polled_at): (Stamp, Stamp),
+    own_value: Option<&OwnValueGivenBy>,
     work: &mut AfterUnlock,
 ) -> Option<PropagationWindowTokens> {
     debug_assert!(
@@ -415,7 +417,7 @@ pub(crate) fn end_first_poll(
             }
         };
         control.set_first_release_done();
-        if ending::note_emission(node.as_node(), sched, Some(slot.id), None) {
+        if ending::note_emission(node.as_node(), sched, Some(slot.id), own_value, 0) {
             work.ends = Some(node.clone());
         }
         work.dropped_loads.append(node.visible_state().body_ended(slot.id));
@@ -766,9 +768,11 @@ mod tests {
     use crate::api::site::{Site, SupportHeldCounter};
     use crate::engine::fixtures::{derived_running, reader_of, source};
     use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+    use crate::engine::graph::load::{Load, LoadOwner};
     use crate::engine::graph::node::{ChangeSender, ChangeSeq, TypedNodeRef, typed};
     use crate::engine::graph::parts::{BodyPart, ReplacedCode, StartedRun};
     use crate::engine::graph::visible_state::phase;
+    use crate::engine::lifetime::support::flags::ENDS_WITH_NEXT_EMISSION;
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::node_handle_of;
@@ -1111,7 +1115,7 @@ mod tests {
             batch: Batch::default(),
             outcome,
             newest: Stamp::NONE,
-            own_value: false,
+            own_value: None,
             since: Stamp::NONE,
             made_in: Vec::new(),
         }
@@ -1148,7 +1152,7 @@ mod tests {
             node.scheduling().current_run.store(if overtaken { RunId::FIRST } else { RunId::NONE }, Ordering::SeqCst);
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
             let ended: Option<PropagationWindowTokens> =
-                end_first_poll(&node, &control, (own, Stamp::NONE), &mut AfterUnlock::default());
+                end_first_poll(&node, &control, (own, Stamp::NONE), None, &mut AfterUnlock::default());
             let case: String = format!("{id:?} {restart} {overtaken} {own:?} {released}");
             assert_eq!(ended.is_some(), ends, "{case}");
             assert_eq!(node.scheduling().lock().body_run_state().run_in_flight.is_none(), ends, "{case}");
@@ -1530,6 +1534,29 @@ mod tests {
             after_poll(&node, &control, polled(PollOutcome::Suspended { emitted: false }), &mut AfterUnlock::default())
                 .close();
             assert_eq!(node.visible_state().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
+            node.scheduling().lock().body_run_state().run_in_flight = None;
+        }
+    }
+
+    /// What a load emits as it takes its first step in a run's poll is the last emission only if nothing else is awaited: the
+    /// load itself doesn't count, one that lands elsewhere at that moment does.
+    #[test]
+    fn a_run_whose_load_emits_in_its_first_step_ends_a_marked_node_unless_another_load_lands() {
+        for (landing, ends) in [(0, true), (1, false)] {
+            let node: NodeRef =
+                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
+            let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(true, 0)]);
+            node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
+            node.lifetime().support_flags.fetch_or(ENDS_WITH_NEXT_EMISSION, Ordering::SeqCst);
+            node.lifetime().loads_landing.store(landing, Ordering::SeqCst);
+            let load: Arc<Load> = Load::new(None);
+            node.visible_state().await_load(load.clone(), LoadOwner::Run(RunId::NONE)).wake();
+            let polled: PolledBody = PolledBody {
+                own_value: Some(OwnValueGivenBy::Load(load)),
+                ..polled(PollOutcome::Suspended { emitted: true })
+            };
+            after_poll(&node, &control, polled, &mut AfterUnlock::default()).close();
+            assert_eq!(node.is_constant(), ends, "{landing}");
             node.scheduling().lock().body_run_state().run_in_flight = None;
         }
     }

@@ -84,13 +84,21 @@ struct DirectedEmits {
     polled: PolledEmits,
 }
 
+/// What gave a node its own value.
+pub(crate) enum OwnValueGivenBy {
+    /// The code of its body, by an emit or as it returned.
+    Body,
+    /// The load, or its code, by an emit.
+    Load(Arc<Load>),
+}
+
 /// What one poll or call of a body emitted.
 #[derive(Default)]
 pub(crate) struct PolledEmits {
     /// Whether it emitted at all, whether or not a value changed (spec §7.3 item 4).
     pub(crate) emitted: bool,
-    /// Whether it emitted its node's own value, whether or not that changed.
-    pub(crate) own_value: bool,
+    /// What gave its node's own value last, whether or not that changed; none if nothing did.
+    pub(crate) own_value: Option<OwnValueGivenBy>,
     /// The newest stamp its emits took, or none.
     pub(crate) newest: Stamp,
     /// The values it handed over, which take their first step once the poll has ended (spec §3.6).
@@ -110,7 +118,7 @@ impl PolledEmits {
     pub(crate) fn append(&mut self, more: PolledEmits) {
         let PolledEmits { emitted, own_value, newest, loads, next }: PolledEmits = more;
         self.emitted |= emitted;
-        self.own_value |= own_value;
+        self.own_value = own_value.or(self.own_value.take());
         self.newest = self.newest.max(newest);
         self.loads.extend(loads);
         self.next.extend(next);
@@ -242,7 +250,10 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
         EmitTarget::Run { node, run, load } => {
-            with_innermost(|body: &mut DirectedEmits| body.polled.own_value |= output.is_none());
+            if output.is_none() {
+                let given_by: OwnValueGivenBy = load.clone().map_or(OwnValueGivenBy::Body, OwnValueGivenBy::Load);
+                with_innermost(|body: &mut DirectedEmits| body.polled.own_value = Some(given_by));
+            }
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, load.as_ref(), output), output };
             if let Some(written) = write_value(&node, &write, value) {
                 with_innermost(|body: &mut DirectedEmits| body.polled.take_in(written));

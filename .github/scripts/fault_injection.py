@@ -215,7 +215,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
         "M2", "The emission a node is culled with taken for its last though it awaits a load (spec §10.1)",
         "crates/lithia/src/engine/lifetime/ending.rs",
-        "        && !sched.awaits_a_load(node, landing)\n",
+        "        && !sched.awaits_a_load(node, gave, landing)\n",
         "",
         "edge", "what_a_block_that_nobody_holds_made_lives_on",
     ),
@@ -511,7 +511,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "D9", "A node taken to be at rest with a load of its own under way, so that it is a constant before that "
         "lands (spec §10.5)",
         "crates/lithia/src/engine/graph/scheduling/mod.rs",
-        "            || self.awaits_a_load(node, None)\n",
+        "            || self.awaits_a_load(node, None, 0)\n",
         "",
         "edge", "a_child_with_a_load_under_way_is_a_constant_once_it_has_landed",
     ),
