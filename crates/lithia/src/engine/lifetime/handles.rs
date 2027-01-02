@@ -102,7 +102,7 @@ impl Drop for HeldAsByAHandle {
 
 /// Counts `count` more outside handles of `held`, which anchor its node, and for an output, hold what depends on it.
 pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
-    support::rise::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
+    support::counts::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
     if let Some(output) = held.output() {
         output.anchors.fetch_add(count, Ordering::SeqCst);
         settle_own_count(held, output);

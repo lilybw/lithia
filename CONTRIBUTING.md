@@ -81,7 +81,7 @@ Cargo picks only when asked for it.
 | `crates/validation` | `lithia-validation` | The spec's validation cases (§13), verbatim, in `tests/validation`, grouped by the sub-domain of the behaviour they validate, a file each under `api`, `propagation`, `failure` or `lifetime`, built as one binary; a new case goes to the file of its sub-domain; the compile-fail cases in `tests/compile_errors`, one folder per domain with each expected error beside its test (`access` for a stale access hash), the programs that must compile in `tests/compiles`, and named sub-graph types across real modules in `tests/named_types` |
 | `crates/validation/features-off` | `lithia-features-off` | The compile errors of lithia built without its features (§4.6), from a workspace of its own, where lithia-test cannot turn them on; `check.py` runs them |
 | `crates/validation/renamed` | `lithia-renamed` | Case CM: a crate that depends on lithia-core as `reactive`, so every path an expansion writes must be the one its `Cargo.toml` gives (§4.3, §4.5) |
-| `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test, the test of the `rises` trace event and the loom models (`tests/loom/`, likewise) |
+| `crates/test` | `lithia-test` | The helpers the test crates share (`src/`), the edge-case tests (`tests/edge/`, one module per area, built as one binary), the deep-chain test and the loom models (`tests/loom/`, likewise) |
 | `crates/bench` | `lithia-bench` | lithia's workloads (`src/workloads`, by what they exercise) and how they are measured (`src/measure`, `src/cpus.rs`): the spec's benchmarks (§15, `benches/`, with `scaling` and `cut_short` run only on request), and the comparison harness's cases, which its runner `lithia-bench` writes as lithia-compare does and the profiling suite runs, and which `cases.json` lists for the Solid runner (`LITHIA_CASES=overwrite cargo test -p lithia-bench --test cases_json` writes it anew) |
 | `crates/compare` | `lithia-compare` | Leptos, Dioxus and Sycamore in the harness's cases, beside lithia's from lithia-bench, each measured by lithia-bench; a workspace of its own, so other builds never compile those libraries |
 | `crates/compare/solid` | `lithia-compare-solid` (npm) | Solid 2.0 in the same cases, in TypeScript that Node 22.18+ runs as it is: it reads the cases, sizes and timing from lithia-bench's `cases.json`, measures as lithia-bench does, and writes results in lithia-compare's format; `package-lock.json` pins its packages, and `check.py` runs `tsc` on it, and `main.ts --check` to read the cases, once `npm ci --prefix crates/compare/solid` has installed them |
@@ -101,7 +101,7 @@ Inside `crates/lithia/src`:
 | `engine/graph/` | The node record (`node.rs`), flat: a field for each domain every node shares (`identity.rs`, `visible_state.rs`, `scheduling/`, `lifetime.rs`, and `diag.rs` beside this folder), then one for each part of `node!`'s syntax, a type parameter each (`parts.rs`: chroma, inputs, outputs, body, key; `async_block.rs`: the body of an async source); ids and the clock, chains of single parents, landing a value, flicker suppression, scheduler state (`scheduling/`: entries, the run slot, subscribers, waves), sets, scopes, propagation windows, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
 | `engine/protocol/` | The scheduling protocol (§7, §11.4): batches, the read and write path, delivery, propagation, the run lifecycle, linking, keyed reclaim, defers, the work done after unlocking (`after_unlock.rs`, `AfterUnlock`) |
 | `engine/run/` | A run's future and control block, a body's emits |
-| `engine/lifetime/` | Operations, handle counts and leases, counted support (`support/`: counts and settling, rises, marks, edges), disposal, teardown and freeing, drops (§10) |
+| `engine/lifetime/` | Operations, handle counts and leases, counted support (`support/`: counts and settling, edges), disposal, teardown and freeing, drops (§10) |
 | `engine/exec/` | Spawning, the fast path, and the loom executor |
 | `engine/context.rs`, `diag.rs`, `sync.rs`, `value_cell.rs` | The thread's frame and closure guards, diagnostics, the lock and atomic types every module uses, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
 | `expand/` | Only what the macro's expansions call: creation, keyed lookups, captures, outputs and sub-graphs as `node!` declares them, the hidden traits, the entry points; `exports.rs` is `__private` |
@@ -111,7 +111,7 @@ Inside `crates/lithia/src`:
 ## Commands
 
 ```sh
-cargo test --workspace --features lithia-bench/counters  # everything, the compile-fail cases and the runner's counters too
+cargo test --workspace  # everything, the compile-fail cases too
 cargo test -p lithia-validation # the spec's cases
 cargo test -p lithia-validation --test validation case_bv  # one case, by its letter
 cargo test -p lithia-test --test edge  # the edge-case tests

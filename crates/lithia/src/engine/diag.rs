@@ -195,9 +195,3 @@ pub(crate) fn drop_panicked(message: &str) {
 pub(crate) fn defer_panicked(message: &str) {
     emit(|| tracing::warn!(message, "lithia: a deferred function panicked"));
 }
-
-/// Rises from zero on this thread since the last report, the nodes their walks visited, and the most one visited
-/// (spec §10.1).
-pub(crate) fn rises(rises: u64, walked: u64, most: u64) {
-    emit(|| tracing::trace!(rises, walked, most, "lithia: rises"));
-}

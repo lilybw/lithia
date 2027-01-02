@@ -159,8 +159,7 @@ no undefined behaviour. Only the rerun-rate test failed: Miri cannot run a node 
 
 ## Coverage
 
-`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace --features
-lithia-bench/counters`, compile-fail cases included) under
+`.github/scripts/coverage.py` runs the workspace's tests (`cargo test --workspace`, compile-fail cases included) under
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and reports the line, region and function
 coverage of lithia's own crates, `lithia-core`, `lithia-macro`, `lithia-parsing` and `lithia-ecosystem`.
 The validation cases, test helpers and benchmarks (`lithia-validation`, `lithia-test`, `lithia-bench`) run

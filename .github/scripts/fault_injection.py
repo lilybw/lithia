@@ -90,6 +90,7 @@ class DisabledPart:
 DISABLED: list[DisabledPart] = [
     DisabledPart(part="crates/lithia/src/engine/lifetime", reason="a node's end becomes final (spec §10.1)"),
     DisabledPart(part="crates/lithia/src/engine/graph", reason="a node's end becomes final (spec §10.1)"),
+    DisabledPart(part="crates/lithia/src/engine/protocol", reason="a node's end becomes final (spec §10.1)"),
 ]
 
 FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [

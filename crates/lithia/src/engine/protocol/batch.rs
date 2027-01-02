@@ -42,8 +42,6 @@ pub(crate) struct Batch {
     pub(crate) creations: Vec<WeakNodeRef>,
     /// Reclaimed keyed nodes whose captures changed, which rerun.
     pub(crate) refreshes: Vec<WeakNodeRef>,
-    /// Nodes reached again that owe a run, and the stamp each took as it was.
-    pub(crate) owed_runs: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// Nodes that lost a parent, and the newest change of it that each reads: it reruns none that ran on that.
     pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
@@ -63,7 +61,6 @@ impl Batch {
             && self.reflows.is_empty()
             && self.creations.is_empty()
             && self.refreshes.is_empty()
-            && self.owed_runs.is_empty()
             && self.lost_parents.is_empty()
             && self.defers.is_empty()
             && self.held.is_empty()
@@ -71,12 +68,11 @@ impl Batch {
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept, held }: Batch = more;
+        let Batch { writes, reflows, creations, refreshes, lost_parents, defers, kept, held }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
         self.creations.extend(creations);
         self.refreshes.extend(refreshes);
-        self.owed_runs.extend(owed_runs);
         self.lost_parents.extend(lost_parents);
         self.defers.extend(defers);
         self.kept.extend(kept);
@@ -178,12 +174,6 @@ pub(crate) fn record_refresh(node: &NodeRef) {
         batch.refreshes.push(weak);
         batch.kept.push(kept);
     });
-}
-
-/// Records the run a node reached again at `stamp` owes (spec §7.2, Creator order).
-pub(crate) fn record_owed_run(node: &NodeRef, stamp: Stamp) {
-    let owed: (WeakNodeRef, NodeId, Stamp) = (Arc::downgrade(node), node.identity().id, stamp);
-    record(move |batch: &mut Batch| batch.owed_runs.push(owed));
 }
 
 /// Records the disposal of a parent of each of `children`, with the newest change of it that each reads (spec §10.5).

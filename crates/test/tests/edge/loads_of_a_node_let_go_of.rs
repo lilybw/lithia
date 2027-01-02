@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The loads of a node nothing reaches any more: one under way is its last emission, and one at rest declines a run and
-//! owes it to what reaches it again (spec §3.6, §3.7, §7.2, Creator order, §10.1).
+//! The loads of a node nothing reaches any more: one under way is its last emission, and with none the node
+//! has ended (spec §3.6, §3.7, §7.2, Creator order, §10.1).
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -119,37 +119,6 @@ async fn a_node_ends_as_the_load_under_way_lands() {
     }
 }
 
-/// A load's own code reaches its node, whose run it was that the node had declined: what the load does is a batch of
-/// its own, which takes that run along (spec §7.1 rule 3, §7.2, Creator order).
-#[lithia::test]
-async fn a_load_whose_code_reaches_its_node_starts_the_run_it_owes() {
-    let (input, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(2).scoped());
-    let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let noted: Arc<Mutex<Vec<u32>>> = runs.clone();
-    let double: DerivedHandle<u32> = node!(|input, price| {
-        noted.lock().unwrap().push(*input.get());
-        *input.get() * *price.get()
-    });
-    lithia::flush().await;
-    let state: StateReader = double.node.state();
-    let mut values: Changes<u32> = double.changes();
-    drop((double, price));
-    input.set(3);
-    lithia::flush().await;
-    assert_eq!(*runs.lock().unwrap(), [1], "nothing reaches the node");
-
-    let kept: Arc<Mutex<Option<StateReader>>> = Arc::default();
-    let (keeps, loading): (Arc<Mutex<Option<StateReader>>>, SourceHandle<u32>) = (kept.clone(), node!(0));
-    loading.load(async move {
-        *keeps.lock().unwrap() = Some(state.clone());
-        1
-    });
-    assert_eq!(*loading.changes().next().await.unwrap(), 1);
-    lithia::flush().await;
-    assert_eq!(*runs.lock().unwrap(), [1, 3]);
-    assert_eq!(*values.next().await.unwrap(), 6);
-}
-
 /// A node let go of, written and reached again while its load is in its first poll runs on the write once, and that
 /// run's load takes the place of the one polled (spec §3.7 rule 5, §10.1).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
@@ -189,42 +158,30 @@ async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
     assert_eq!(noted, ["load 1 gone", "load 2 gone", "run 1", "run 2"]);
 }
 
-/// A node that owes a run has none behind its value, as one whose load a parent's failure dropped has: once its parent
-/// has failed and recovered, on the very value the first run read, it runs once (spec §7.2, Creator order; §9.2).
+/// A node that has ended runs for no parent and fails with none, whoever holds it from then on (spec §9.2, §10.1).
 #[lithia::test]
-async fn a_node_that_owes_a_run_as_its_parent_fails_runs_once_it_recovers() {
-    for reached_while_failed in [true, false] {
-        let (input, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(2).scoped());
-        let rates: DerivedHandle<u32> = node!(|input| {
-            assert!(*input.get() != 3, "panics on purpose");
-            *input.get()
-        });
-        let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
-        let noted: Arc<Mutex<Vec<u32>>> = runs.clone();
-        let host = node!(|rates, price| (a: u32 { resilience: NONE }) {
-            let value: u32 = *rates.get() * *price.get();
-            noted.lock().unwrap().push(value);
-            emit { a: async move { value } };
-        }, { resilience: NONE });
-        let a: DerivedHandle<u32> = host.a.clone();
-        let state: StateReader = a.node.state();
+async fn a_node_that_has_ended_keeps_its_value_as_its_parent_fails() {
+    let (input, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(2).scoped());
+    let rates: DerivedHandle<u32> = node!(|input| {
+        assert!(*input.get() != 3, "panics on purpose");
+        *input.get()
+    });
+    let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let noted: Arc<Mutex<Vec<u32>>> = runs.clone();
+    let host = node!(|rates, price| (a: u32 { resilience: NONE }) {
+        let value: u32 = *rates.get() * *price.get();
+        noted.lock().unwrap().push(value);
+        emit { a: async move { value } };
+    }, { resilience: NONE });
+    let a: DerivedHandle<u32> = host.a.clone();
+    let state: StateReader = a.node.state();
+    lithia::flush().await;
+    drop((host, a, price));
+    for value in [2, 3, 1] {
+        input.set(value);
         lithia::flush().await;
-        drop((host, a, price));
-        for value in [2, 3] {
-            input.set(value);
-            lithia::flush().await;
-        }
-        assert_eq!((*state.get(), runs.lock().unwrap().clone()), (State::Failed, vec![2]));
-        let kept: Option<StateReader> = reached_while_failed.then(|| state.clone());
+        let kept: StateReader = state.clone();
         lithia::flush().await;
-        assert_eq!((*state.get(), runs.lock().unwrap().clone()), (State::Failed, vec![2]));
-        input.set(1);
-        lithia::flush().await;
-        let kept: StateReader = kept.unwrap_or_else(|| {
-            assert_eq!(*runs.lock().unwrap(), [2], "nothing reaches the node");
-            state.clone()
-        });
-        lithia::flush().await;
-        assert_eq!((*kept.get(), runs.lock().unwrap().clone()), (State::Ready, vec![2, 2]));
+        assert_eq!((*kept.get(), runs.lock().unwrap().clone()), (State::Ready, vec![2]), "after {value}");
     }
 }

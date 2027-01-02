@@ -174,9 +174,4 @@ impl SchedulingState {
             .map(|(reader, _): (NodeRef, SubNode)| reader)
             .collect()
     }
-
-    /// Whether any node subscribes to this one.
-    pub(crate) fn has_subscribers(&self) -> bool {
-        !self.subscribers.is_empty()
-    }
 }

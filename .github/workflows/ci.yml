@@ -93,9 +93,9 @@ jobs:
       - name: Lint
         if: matrix.suite == 'tests'
         run: |
-          cargo clippy --workspace --all-targets --features lithia-bench/counters --locked -- -D warnings
+          cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p lithia-bench --bench scaling --locked -- -D warnings
-          cargo clippy -p lithia-bench --bin lithia-bench --features tokio-full,counters --locked -- -D warnings
+          cargo clippy -p lithia-bench --bin lithia-bench --features tokio-full --locked -- -D warnings
 
       - name: Docs
         if: matrix.suite == 'tests'
@@ -112,7 +112,7 @@ jobs:
 
       - name: Tests, validation and compile-fail cases
         if: matrix.suite == 'tests'
-        run: cargo test --workspace --features lithia-bench/counters --locked
+        run: cargo test --workspace --locked
 
       # Features unify across the workspace, where lithia-test turns on `test-util`, so the compile errors of lithia
       # without its features (spec §4.6) build from a workspace of their own.

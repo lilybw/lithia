@@ -440,7 +440,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
 }
 
 #[test]
-fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load() {
+fn a_node_is_at_work_while_a_run_is_under_way_or_queued_or_it_awaits_a_load() {
     let scope: Arc<Scope> = Scope::new();
     let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let node: NodeRef = source().node.erased();
@@ -459,7 +459,6 @@ fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load
     assert!(at_work(&|s: &mut SchedulingState| {
         s.body_run_state().entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()));
     }));
-    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().owes_a_run = true));
     assert!(at_work(&|s: &mut SchedulingState| s.queued = true));
     assert!(at_work(&|s: &mut SchedulingState| s.creation_undelivered = true));
     let idle = |_: &mut SchedulingState| {};

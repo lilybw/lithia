@@ -231,40 +231,6 @@ async fn a_node_ends_as_the_load_it_awaits_lands() {
     until_live(base).await;
 }
 
-/// A run owed to a node nothing reached goes on as what asked for it goes again: the node ends with it.
-#[lithia::test]
-async fn a_node_ends_with_the_run_it_owed() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let gate: Arc<Semaphore> = Arc::new(Semaphore::new(1));
-    let started: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let price: SourceHandle<u32> = node!(1).scoped();
-    let rate: SourceHandle<u32> = node!(1);
-    let (opens, starts): (Arc<Semaphore>, Arc<Mutex<Vec<u32>>>) = (gate.clone(), started.clone());
-    let total: DerivedHandle<u32> = node!(async |price, rate| {
-        let total: u32 = *price.get() * *rate.get();
-        starts.lock().unwrap().push(total);
-        opens.acquire().await.unwrap().forget();
-        total
-    });
-    // Holds the node, and reaches nothing until it is cloned.
-    let state: StateReader = total.node.state();
-    until(|| *state.get() == State::Ready).await;
-    drop((price, total));
-    rate.set(2);
-    lithia::flush().await;
-    assert_eq!(*started.lock().unwrap(), [1], "nothing reaches it");
-    let back: StateReader = state.clone();
-    until(|| *started.lock().unwrap() == [1, 2]).await;
-    drop((back, state));
-    lithia::flush().await;
-    assert_eq!(lithia::testing::live_nodes().await, base + 3, "it is at work, and holds what it read");
-    gate.add_permits(1);
-    until_live(base + 1).await;
-    rate.set(3);
-    lithia::flush().await;
-    assert_eq!(*started.lock().unwrap(), [1, 2]);
-}
-
 /// Waits until `base` nodes are left.
 async fn until_live(base: usize) {
     while lithia::testing::live_nodes().await != base {

@@ -102,13 +102,6 @@ impl Lifetime {
         }
     }
 
-    /// Appends to `out` the nodes whose bodies may write this node and are alive.
-    pub(crate) fn live_writers_into(&self, out: &mut Vec<NodeRef>) {
-        if let Some(writers) = self.writing_nodes.lock().as_deref() {
-            out.extend(writers.nodes.iter().filter_map(WeakNodeRef::upgrade));
-        }
-    }
-
     /// How many of the node's support edges come from the nodes that may write it.
     pub(crate) fn supporting_writers(&self) -> i64 {
         self.writing_nodes.lock().as_deref().map_or(0, |writers: &WritingNodes| writers.supporting)

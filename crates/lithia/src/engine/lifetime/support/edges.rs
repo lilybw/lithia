@@ -18,7 +18,6 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, SUPPORTED};
-use crate::engine::lifetime::support::rise::rise;
 use crate::engine::sync::MutexGuard;
 
 /// Counts a new child's edge from `parent`, or from its output at `output`, read under the parent's scheduling lock as
@@ -106,10 +105,7 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
             }
         }
     }
-    // The creation returns its handle once the targets, and what lags below them, are in line.
-    if !reached.is_empty() {
-        rise(&reached);
-    }
+    reached.into_iter().for_each(settle_later);
 }
 
 /// Takes back a writer's edges as it is freed: its targets lose its support.
@@ -138,15 +134,15 @@ pub(crate) fn mark_scoped(handle: &NodeHandle) {
 }
 
 /// Brings in line what `host`'s output at `index` counts on its readers by its own, after an outside handle of it
-/// came, or its last one went, or it was scoped: they are up again before this returns, or settle with this thread's operation.
+/// came, or its last one went, or it was scoped.
 pub(crate) fn settle_output(host: &NodeRef, index: u32) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     let readers: Vec<NodeRef> = recount_output(host, &mut host.scheduling().lock(), index);
-    rise(&readers);
+    readers.into_iter().for_each(settle_later);
 }
 
 /// Recounts on its readers what `host`'s output at `index` counts by its own; under `host`'s scheduling lock, so that of
-/// two threads the later leaves it as the counts say. Gives the readers to settle: all if it is held, else if that changed.
+/// two threads the later leaves it as the counts say. Gives the readers to settle.
 pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
     let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
     // A ghost supports and blocks nothing: its disposal took back what it counted.
@@ -158,8 +154,7 @@ pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index:
     let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
     let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
     let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
-    // A thread that let them go on may still be raising them: the handle that asks does so itself, and waits for none.
-    if !held && (supports, blocks) == (supported, blocked) {
+    if (supports, blocks) == (supported, blocked) {
         return Vec::new();
     }
     let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));

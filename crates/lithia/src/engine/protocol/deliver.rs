@@ -160,23 +160,10 @@ fn deliver_framed(
         return PropagationWindowTokens::new();
     }
     // Kept until this returns, with every change on its way.
-    let Batch {
-        writes,
-        reflows,
-        creations,
-        refreshes,
-        owed_runs,
-        lost_parents,
-        defers,
-        kept: _kept,
-        held: held_windows,
-    }: Batch = batch;
+    let Batch { writes, reflows, creations, refreshes, lost_parents, defers, kept: _kept, held: held_windows }: Batch =
+        batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
-    let seeds: bool = !(reflows.is_empty()
-        && creations.is_empty()
-        && refreshes.is_empty()
-        && owed_runs.is_empty()
-        && lost_parents.is_empty());
+    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && refreshes.is_empty() && lost_parents.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
@@ -212,7 +199,6 @@ fn deliver_framed(
     let reflows: Upgraded = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
-    let owed_runs: Upgraded = upgrade_sorted(owed_runs);
     for (child, _, _) in &lost_parents {
         if let Some(child) = child.upgrade() {
             last_item::delivered(&child);
@@ -262,12 +248,6 @@ fn deliver_framed(
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
             note(node, seed(node, window, &seed_writers, Seed::Rerun, &mut work));
-            seeded(node, &mut work);
-        }
-        for (node, stamp) in &owed_runs {
-            // The input of the run it declined; one started since it was reached again has seen it.
-            let missed: Seed = Seed::WaitingInput(*stamp, RunReason::empty());
-            note(node, seed(node, window, &seed_writers, missed, &mut work));
             seeded(node, &mut work);
         }
         for (node, newest) in &lost_parents {
@@ -348,9 +328,6 @@ fn deliver_framed(
             evaluate_ready_entries(node, &held, &mut work);
         }
     }
-    for (node, _) in &owed_runs {
-        evaluate_ready_entries(node, &held, &mut work);
-    }
     for (node, _) in &lost_parents {
         evaluate_ready_entries(node, &held, &mut work);
         look_for_rest(node, &node.scheduling().lock(), &mut work);
@@ -361,7 +338,7 @@ fn deliver_framed(
         attach_defers(windows, defers);
     }
     // Each held until the drain only if it is the last reference; what the batch changed is kept beyond it (spec §10.1).
-    for (node, _) in owed_runs.into_iter().chain(lost_parents) {
+    for (node, _) in lost_parents {
         work.drop_after_unlock(node);
     }
     for node in creations {

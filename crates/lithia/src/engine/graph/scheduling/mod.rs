@@ -119,10 +119,8 @@ pub(crate) struct RunSchedule {
     /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
     pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
     /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
-    /// first, once it declined one, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
+    /// first, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
     pub(crate) ran_at: Stamp,
-    /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
-    pub(crate) owes_a_run: bool,
     /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
     /// node is looked at each time it may have come to rest (spec §10.5).
     pub(crate) lost_parents: Option<Box<LostParents>>,
@@ -138,7 +136,6 @@ impl RunSchedule {
             handover: ServedList::new(),
             first_polls_due: None,
             ran_at: Stamp::NONE,
-            owes_a_run: false,
             lost_parents: None,
             rate: crate::engine::diag::RateWindow::new(),
         }
@@ -393,7 +390,7 @@ impl SchedulingState {
             || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
     }
 
-    /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
+    /// Whether `node`, whose state this is, is at work: a run of it is under way or queued, or it awaits a load, so it
     /// may still emit (spec §10.1).
     pub(crate) fn is_at_work(&self, node: &dyn AnyNode) -> bool {
         self.run_slot().is_some()
@@ -403,12 +400,11 @@ impl SchedulingState {
             || self.awaits_a_load(node, None)
     }
 
-    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
+    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued.
     pub(crate) fn next_run_is_due(&self, node: &dyn AnyNode) -> bool {
         let runs = |runs: &RunSchedule| {
             !runs.handover.is_empty()
                 || !runs.entries.is_empty()
-                || runs.owes_a_run
                 || runs.run_in_flight.as_ref().is_some_and(RunSlot::has_a_successor_due)
         };
         self.queued

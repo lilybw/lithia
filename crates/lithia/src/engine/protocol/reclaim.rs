@@ -142,7 +142,7 @@ pub(crate) fn refresh<Body: BodyPart>(
     equals: Option<Equals<Body::Value>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
-    support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
+    support::counts::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
     adopt_comparator(node, equals);
     hand_over_outputs(node, outputs);
     if !Body::HAS_BODY {

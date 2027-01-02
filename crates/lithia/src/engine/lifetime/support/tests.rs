@@ -13,17 +13,13 @@ use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::counts::{
-    apply, count, crossing_up_pending, derive_support_flags, flags_lag_counts, flags_of, is_held, settle_now,
-};
+use crate::engine::lifetime::support::counts::{add_anchors, count, end, flags_of, has_ended, is_live, settle_one};
 use crate::engine::lifetime::support::edges::{
     add_writer, count_creation_edge, count_parent_edge, creation_lost, settle_output, writer_freed,
 };
 use crate::engine::lifetime::support::flags::{
-    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, INFLIGHT, LAST_EMISSION_OUT, SUPPORTED,
+    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, SUPPORTED,
 };
-use crate::engine::lifetime::support::marks::{lift, lift_marks};
-use crate::engine::lifetime::support::rise::{add_anchors, out_edges, rise_walk};
 use crate::expand::options::DefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
@@ -71,8 +67,7 @@ fn a_new_edge_counts_what_its_parent_is() {
     let (p, c): (NodeRef, NodeRef) = (parent.node.erased(), child.node.erased());
     let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
     // What the parent is, and the edges and blocks the child counts.
-    let cases: [(u32, i64, i64); 5] =
-        [(0, 0, 0), (SUPPORTED, 1, 0), (BLOCKS, 0, 1), (SUPPORTED | BLOCKS | INFLIGHT, 1, 1), (INFLIGHT, 0, 0)];
+    let cases: [(u32, i64, i64); 4] = [(0, 0, 0), (SUPPORTED, 1, 0), (BLOCKS, 0, 1), (SUPPORTED | BLOCKS, 1, 1)];
     for (parent_flags, edges, blocked) in cases {
         reset(p.as_node(), parent_flags);
         reset(c.as_node(), 0);
@@ -91,8 +86,7 @@ fn a_new_member_counts_what_its_creator_is() {
     let (k, m): (NodeRef, NodeRef) = (creator.node.erased(), member.node.erased());
     let (before_k, before_m): (Counts, Counts) = (Counts::of(k.as_node()), Counts::of(m.as_node()));
     // What the creator is, the edges the member counts, and the flags it ends with.
-    let cases: [(u32, i64, u32); 4] =
-        [(0, 0, 0), (SUPPORTED, 1, BY_CREATOR), (SUPPORTED | INFLIGHT, 1, BY_CREATOR), (BLOCKS, 0, 0)];
+    let cases: [(u32, i64, u32); 3] = [(0, 0, 0), (SUPPORTED, 1, BY_CREATOR), (BLOCKS, 0, 0)];
     for (creator_flags, edges, flags) in cases {
         reset(k.as_node(), creator_flags);
         reset(m.as_node(), 0);
@@ -167,22 +161,11 @@ fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
 fn support_holds_a_node_while_it_keeps_a_reference_to_it() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
-    assert!(!is_held(n.lifetime()));
+    assert!(!n.lifetime().support.lock().is_some());
     *n.lifetime().support.lock() = Some(n.clone());
-    assert!(is_held(n.lifetime()));
+    assert!(n.lifetime().support.lock().is_some());
     n.lifetime().support.lock().take();
-    assert!(!is_held(n.lifetime()));
-}
-
-/// A node that writes `to`.
-fn writes_into(to: &NodeRef) -> (SourceHandle<u32>, NodeRef) {
-    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        std::slice::from_ref(to),
-        crate::api::options::Policies::new(),
-    );
-    let node: NodeRef = writer.node.erased();
-    (writer, node)
+    assert!(!n.lifetime().support.lock().is_some());
 }
 
 /// A node with `anchors` anchors, `edges` and `blocked` counts, scoped or not, and no flags.
@@ -195,49 +178,26 @@ fn counted(node: &dyn AnyNode, anchors: usize, edges: i64, blocked: i64, scoped:
 }
 
 #[test]
-fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_is_scoped_or_blocked() {
+fn a_node_is_live_by_an_anchor_or_by_an_edge_unless_it_is_scoped_or_blocked() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let before: Counts = Counts::of(n.as_node());
-    let scoped_before: bool = n.lifetime().scoped.load(Ordering::SeqCst);
-    // Anchors, edges, blocked, scoped, and what support makes of them: (live, blocks).
-    type Case = (usize, i64, i64, bool, (bool, bool));
-    let cases: [Case; 7] = [
-        (0, 0, 0, false, (false, false)),
-        (1, 0, 0, false, (true, false)),
-        (2, 3, 0, true, (true, false)),
-        (0, 1, 0, false, (true, false)),
-        (0, 1, 0, true, (false, true)),
-        (0, 1, 1, false, (false, true)),
-        (0, 0, 1, false, (false, true)),
+    // Anchors, edges, blocked, scoped, and whether the node is live.
+    let cases: [(usize, i64, i64, bool, bool); 7] = [
+        (0, 0, 0, false, false),
+        (1, 0, 0, false, true),
+        (2, 3, 0, true, true),
+        (0, 1, 0, false, true),
+        (0, 1, 0, true, false),
+        (0, 1, 1, false, false),
+        (0, 0, 1, false, false),
     ];
-    for (anchors, edges, blocked, scoped, expected) in cases {
+    for (anchors, edges, blocked, scoped, live) in cases {
         counted(n.as_node(), anchors, edges, blocked, scoped, 0);
-        assert_eq!(
-            derive_support_flags(n.as_node()),
-            expected,
-            "{anchors} anchors, {edges} edges, {blocked} blocked, scoped {scoped}"
-        );
+        assert_eq!(is_live(n.as_node()), live, "{anchors} anchors, {edges} edges, {blocked} blocked, scoped {scoped}");
     }
-    // Whether the flags lag the counts.
-    counted(n.as_node(), 0, 0, 0, false, 0);
-    assert!(!flags_lag_counts(n.as_node()));
-    counted(n.as_node(), 0, 0, 0, false, SUPPORTED);
-    assert!(flags_lag_counts(n.as_node()), "flagged live, counts say not");
-    counted(n.as_node(), 0, 1, 0, false, 0);
-    assert!(flags_lag_counts(n.as_node()), "counts say live, not flagged");
-    counted(n.as_node(), 0, 1, 0, false, SUPPORTED);
-    assert!(!flags_lag_counts(n.as_node()));
-    counted(n.as_node(), 0, 1, 0, true, 0);
-    assert!(flags_lag_counts(n.as_node()), "counts say blocks, not flagged");
-    counted(n.as_node(), 0, 1, 0, true, BLOCKS);
-    assert!(!flags_lag_counts(n.as_node()));
-    counted(n.as_node(), 0, 0, 0, false, BLOCKS);
-    assert!(flags_lag_counts(n.as_node()), "flagged blocks, counts say not");
-    counted(n.as_node(), 0, 0, 0, false, INFLIGHT | BY_CREATOR);
-    assert!(!flags_lag_counts(n.as_node()), "other flags are no lag");
     before.restore(n.as_node());
-    n.lifetime().scoped.store(scoped_before, Ordering::SeqCst);
+    n.lifetime().scoped.store(false, Ordering::SeqCst);
 }
 
 /// Makes `node` a ghost, its outputs apart.
@@ -253,15 +213,15 @@ fn a_ghost_is_reached_by_no_support_but_that_of_its_writers() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     counted(n.as_node(), 1, 1, 0, false, 0);
-    assert!(derive_support_flags(n.as_node()).0);
+    assert!(is_live(n.as_node()));
     become_ghost(&n);
-    assert!(!derive_support_flags(n.as_node()).0);
+    assert!(!is_live(n.as_node()));
     // Scoped, blocked and with no other edge: a node that may write it counts all the same.
     counted(n.as_node(), 1, 0, 1, true, 0);
     n.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).supporting = 1;
-    assert_eq!(derive_support_flags(n.as_node()), (true, false));
+    assert!(is_live(n.as_node()));
     *n.lifetime().writing_nodes.lock() = None;
-    assert_eq!(derive_support_flags(n.as_node()), (false, false));
+    assert!(!is_live(n.as_node()));
     n.lifetime().scoped.store(false, Ordering::SeqCst);
 }
 
@@ -303,7 +263,7 @@ fn a_ghosts_living_output_supports_its_readers_while_it_is_held_itself() {
     become_ghost(&h);
     settle_output(&h, 0);
     assert_eq!((edges(&of_output), edges(&of_host)), (2, 1), "it does once its host-node is a ghost");
-    settle_now(&h);
+    settle_one(&h, &mut Vec::new());
     assert_eq!(edges(&of_output), 1, "and alone once that has let go of it");
     let later: SourceHandle<u32> = reader_of_part(&h, Some(0));
     assert_eq!(edges(&later), 1, "a reader made later counts the same");
@@ -338,330 +298,80 @@ fn a_node_that_writes_a_ghosts_living_output_supports_its_readers() {
     );
     assert_eq!(h.lifetime().supporting_writers(), 1);
     become_ghost(&h);
-    settle_now(&h);
+    settle_one(&h, &mut Vec::new());
     assert_eq!(count(&r.lifetime().support_edges), 1, "a supported writer of the ghost counts");
 }
 
 #[test]
-fn an_anchor_raises_its_node_unless_it_is_in_line_with_all_below_it() {
-    let node: SourceHandle<u32> = source();
-    let n: NodeRef = node.node.erased();
-    let before: Counts = Counts::of(n.as_node());
-    // Anchors there already, the node's flags, and whether one more raises it.
-    let cases: [(usize, u32, bool); 5] =
-        [(0, 0, true), (0, SUPPORTED, true), (1, SUPPORTED, false), (1, SUPPORTED | INFLIGHT, true), (1, 0, true)];
-    for (anchors, flags, raises) in cases {
-        counted(n.as_node(), anchors, 0, 0, false, flags);
-        let raised: std::cell::Cell<bool> = std::cell::Cell::new(false);
-        add_anchors(n.lifetime(), 2, || {
-            raised.set(true);
-            n.clone()
-        });
-        assert_eq!(raised.get(), raises, "{anchors} anchors, flags {flags}");
-        assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), anchors + 2);
-        assert_eq!(flags_of(n.lifetime()), SUPPORTED, "in line once it has the handle");
-    }
-    before.restore(n.as_node());
-}
-
-#[test]
-fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
-    let (target, scoped, writer): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
-        (source(), source(), source());
-    let (t, s): (NodeRef, NodeRef) = (target.node.erased(), scoped.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        &[t.clone(), s.clone()],
-        crate::api::options::Policies::new(),
-    );
-    let w: NodeRef = w_handle.node.erased();
-    let _ = writer;
-    let (before_t, before_s, before_w): (Counts, Counts, Counts) =
-        (Counts::of(t.as_node()), Counts::of(s.as_node()), Counts::of(w.as_node()));
-    let scoped_before: bool = s.lifetime().scoped.load(Ordering::SeqCst);
-    let ids = |nodes: &[NodeRef]| -> Vec<NodeId> { nodes.iter().map(|node: &NodeRef| node.identity().id).collect() };
-    s.lifetime().scoped.store(true, Ordering::SeqCst);
-    let mut out: Vec<NodeRef> = Vec::new();
-    out_edges(w.as_node(), &mut w.scheduling().lock(), &mut out);
-    assert_eq!(ids(&out), vec![t.identity().id], "a scoped target is not reached; a plain one is");
-    // Nothing already in the list is looked at or dropped.
-    let mut kept: Vec<NodeRef> = vec![s.clone()];
-    out_edges(w.as_node(), &mut w.scheduling().lock(), &mut kept);
-    assert_eq!(ids(&kept), vec![s.identity().id, t.identity().id]);
-    s.lifetime().scoped.store(scoped_before, Ordering::SeqCst);
-    before_w.restore(w.as_node());
-    before_s.restore(s.as_node());
-    before_t.restore(t.as_node());
-}
-
-#[test]
-fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
-    let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        std::slice::from_ref(&t),
-        crate::api::options::Policies::new(),
-    );
-    let w: NodeRef = w_handle.node.erased();
-    let _ = &o;
-    let (before_t, before_w): (Counts, Counts) = (Counts::of(t.as_node()), Counts::of(w.as_node()));
-    // Not marked: nothing to lift.
-    reset(w.as_node(), SUPPORTED);
-    reset(t.as_node(), SUPPORTED);
-    assert!(!lift(&w));
-    // Marked, with what it reaches settled: the mark goes.
-    reset(w.as_node(), SUPPORTED | INFLIGHT);
-    assert!(lift(&w));
-    assert_eq!(flags_of(w.lifetime()), SUPPORTED);
-    // Marked below too: it stays until that lifts.
-    reset(w.as_node(), SUPPORTED | INFLIGHT);
-    reset(t.as_node(), SUPPORTED | INFLIGHT);
-    assert!(!lift(&w));
-    assert_eq!(flags_of(w.lifetime()), SUPPORTED | INFLIGHT);
-    // What it reaches lags its counts: not lifted either.
-    reset(t.as_node(), 0);
-    t.lifetime().support_edges.store(1, Ordering::SeqCst);
-    t.lifetime().anchors.store(0, Ordering::SeqCst);
-    assert!(!lift(&w));
-    // Not lagging, though not supported: lifted.
-    t.lifetime().support_edges.store(0, Ordering::SeqCst);
-    assert!(lift(&w));
-    before_w.restore(w.as_node());
-    before_t.restore(t.as_node());
-}
-
-#[test]
-fn a_node_lags_its_counts_only_while_unflagged_and_counted_live() {
-    let node: SourceHandle<u32> = source();
-    let n: NodeRef = node.node.erased();
-    let before: Counts = Counts::of(n.as_node());
-    // Flags, anchors and edges, and whether the node is behind its counts.
-    for (flags, anchors, edges, behind) in [
-        (0, 0, 0, false),
-        (0, 1, 0, true),
-        (0, 0, 1, true),
-        (SUPPORTED, 1, 1, false),
-        (SUPPORTED, 0, 0, false),
-        (INFLIGHT, 0, 1, true),
-        // To end with its next emission: a count that came back has yet to lift that.
-        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 0, 0, false),
-        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 0, 1, true),
-        (SUPPORTED | ENDS_WITH_NEXT_EMISSION | LAST_EMISSION_OUT, 1, 0, true),
-    ] {
-        counted(n.as_node(), anchors, edges, 0, false, flags);
-        assert_eq!(crossing_up_pending(n.as_node()), behind, "flags {flags}, {anchors} anchors, {edges} edges");
-    }
-    before.restore(n.as_node());
-    n.lifetime().scoped.store(false, Ordering::SeqCst);
-}
-
-#[test]
-fn settling_a_node_brings_its_flags_in_line_with_its_counts() {
+fn a_node_ends_once_nothing_holds_it_and_an_anchor_brings_none_back() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let before: Counts = Counts::of(n.as_node());
     let _op: Operation = crate::engine::lifetime::op::enter();
-    for (flags, edges, settled) in
-        [(0, 1, SUPPORTED), (SUPPORTED, 0, 0), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 1, SUPPORTED)]
-    {
+    // The flags, the edges, and the flags it is left with: one that is to end with its next emission goes on once held.
+    for (flags, edges, settled) in [
+        (SUPPORTED, 1, SUPPORTED),
+        (SUPPORTED, 0, HANDLES_WATCHED),
+        (0, 1, 0),
+        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 1, SUPPORTED),
+    ] {
         counted(n.as_node(), 0, edges, 0, false, flags);
-        settle_now(&n);
+        settle_one(&n, &mut Vec::new());
         assert_eq!(flags_of(n.lifetime()), settled, "flags {flags}, {edges} edges");
+    }
+    for (flags, held) in [(SUPPORTED, SUPPORTED), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, SUPPORTED), (0, 0)] {
+        counted(n.as_node(), 0, 0, 0, false, flags);
+        add_anchors(n.lifetime(), 2, || n.clone());
+        assert_eq!(flags_of(n.lifetime()), held, "flags {flags}");
+        assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), 2);
     }
     before.restore(n.as_node());
 }
 
 #[test]
-fn a_rise_walks_below_a_marked_node_and_brings_up_what_lags_there() {
-    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
-    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
-    p.scheduling().lock().subscribers.insert(c.identity().id, SubNode::NODE, Arc::downgrade(&c));
-    for (mark, up) in [(INFLIGHT, SUPPORTED), (0, 0)] {
-        counted(p.as_node(), 1, 0, 0, false, SUPPORTED | mark);
-        counted(c.as_node(), 0, 1, 0, false, 0);
-        rise_walk(std::slice::from_ref(&p));
-        assert_eq!(flags_of(c.lifetime()), up, "a parent marked {mark}");
-        assert_eq!(flags_of(p.lifetime()), SUPPORTED, "nothing below lags, so the walk lifts the mark");
-    }
-    p.scheduling().lock().subscribers.clear();
-    before_p.restore(p.as_node());
-    before_c.restore(c.as_node());
-}
-
-#[test]
-fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
-    let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        std::slice::from_ref(&t),
-        crate::api::options::Policies::new(),
-    );
-    let w: NodeRef = w_handle.node.erased();
-    let (before_t, before_w, before_o): (Counts, Counts, Counts) =
-        (Counts::of(t.as_node()), Counts::of(w.as_node()), Counts::of(o.as_node()));
-    // The writer's mark waited for the target's; `o` is marked and written by nobody.
-    reset(w.as_node(), INFLIGHT);
-    reset(t.as_node(), SUPPORTED | INFLIGHT);
-    reset(o.as_node(), SUPPORTED | INFLIGHT);
-    lift_marks(vec![Arc::downgrade(&t)]);
-    assert_eq!(flags_of(t.lifetime()), SUPPORTED, "the mark goes");
-    assert_eq!(flags_of(w.lifetime()), 0, "and the one that waited for it");
-    assert_eq!(flags_of(o.lifetime()), SUPPORTED | INFLIGHT, "no other");
-    // A mark that cannot lift yet stays, and holds back those above it.
-    let below: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
-        &SITE,
-        std::slice::from_ref(&t),
-        crate::api::options::Policies::new(),
-    );
-    let b: NodeRef = below.node.erased();
-    let before_b: Counts = Counts::of(b.as_node());
-    reset(w.as_node(), SUPPORTED | INFLIGHT);
-    reset(t.as_node(), SUPPORTED | INFLIGHT);
-    reset(b.as_node(), INFLIGHT);
-    lift_marks(vec![Arc::downgrade(&b)]);
-    assert_eq!(flags_of(b.lifetime()), INFLIGHT, "what it reaches is marked still");
-    assert_eq!(flags_of(t.lifetime()), SUPPORTED | INFLIGHT);
-    before_b.restore(b.as_node());
-    before_o.restore(o.as_node());
-    before_w.restore(w.as_node());
-    before_t.restore(t.as_node());
-}
-
-#[test]
-fn a_crossing_counts_every_node_it_reaches() {
+fn an_end_counts_on_every_node_it_reaches() {
     let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let (writer, p): (SourceHandle<u32>, NodeRef) = writes_into(&t);
-    let (child, member, other): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
-        (source(), source(), source());
-    let (c, m, o): (NodeRef, NodeRef, NodeRef) = (child.node.erased(), member.node.erased(), other.node.erased());
-    let all: [&NodeRef; 5] = [&p, &t, &c, &m, &o];
-    let before: Vec<Counts> = all.iter().map(|node: &&NodeRef| Counts::of(node.as_node())).collect();
-    let registered: bool = p.scheduling().lock().registered;
-    {
-        let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
-        sched.registered = true;
-        sched.subscribers.insert(c.identity().id, crate::access::sub_nodes::SubNode::NODE, Arc::downgrade(&c));
-        sched.creations_mut().generation.push(m.clone());
-    }
-    let ids =
-        |reached: &[NodeRef]| -> Vec<NodeId> { reached.iter().map(|node: &NodeRef| node.identity().id).collect() };
-    let sub = |id: usize| -> NodeId { all[id].identity().id };
-    // A fall with one entry already reached: the child, the creation and the target lose an edge.
-    counted(p.as_node(), 0, 0, 0, false, SUPPORTED);
-    reset(c.as_node(), SUPPORTED);
-    counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
-    counted(m.as_node(), 0, 1, 0, false, SUPPORTED | BY_CREATOR);
-    counted(t.as_node(), 0, 1, 0, false, SUPPORTED);
-    let mut reached: Vec<NodeRef> = vec![o.clone()];
+    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
+    let (child, member): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
+    let [p, c, m]: [NodeRef; 3] = [&writer, &child, &member].map(|handle: &SourceHandle<u32>| handle.node.erased());
+    let all: [&NodeRef; 4] = [&p, &t, &c, &m];
+    let before: [Counts; 4] = all.map(|node: &NodeRef| Counts::of(node.as_node()));
     let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
-    assert!(apply(&p, &mut sched, (false, false), &mut reached));
-    assert_eq!(flags_of(p.lifetime()), 0, "it is no longer supported");
-    assert_eq!(ids(&reached), vec![sub(4), sub(2), sub(3), sub(1)]);
-    assert_eq!(
-        [c.as_node(), m.as_node(), t.as_node()].map(|node: &dyn AnyNode| count(&node.lifetime().support_edges)),
-        [0, 0, 0],
-        "each lost the edge"
-    );
-    assert_eq!(flags_of(m.lifetime()), SUPPORTED, "the creation lost only the creator's hold");
-    // A rise counts the same nodes back, and gives the creation the creator's hold again.
-    reached.clear();
-    counted(c.as_node(), 0, 0, 0, false, SUPPORTED);
-    counted(m.as_node(), 0, 0, 0, false, SUPPORTED);
-    counted(t.as_node(), 0, 0, 0, false, SUPPORTED);
-    assert!(apply(&p, &mut sched, (true, false), &mut reached));
-    assert_eq!(flags_of(p.lifetime()), SUPPORTED);
-    assert_eq!(ids(&reached), vec![sub(2), sub(3), sub(1)]);
-    assert_eq!(
-        [c.as_node(), m.as_node(), t.as_node()].map(|node: &dyn AnyNode| count(&node.lifetime().support_edges)),
-        [1, 1, 1]
-    );
-    assert_eq!(flags_of(m.lifetime()), SUPPORTED | BY_CREATOR);
-    // Reaching only nodes already up leaves no mark; a creation already held is not counted twice.
-    assert_eq!(flags_of(p.lifetime()) & INFLIGHT, 0, "nothing it reached is still down");
-    assert!(!apply(&p, &mut sched, (true, false), &mut reached), "nothing changed");
-    sched.registered = registered;
+    sched.subscribers.insert(c.identity().id, SubNode::NODE, Arc::downgrade(&c));
+    sched.creations_mut().generation.push(m.clone());
+    // Flags, blocked, scoped, and whether its children are blocked and it stops what it still does.
+    for (flags, blocked, scoped, stops) in [
+        (SUPPORTED, 0, false, false),
+        (SUPPORTED, 1, false, true),
+        (SUPPORTED, 0, true, true),
+        (SUPPORTED | LAST_EMISSION_OUT, 0, false, true),
+    ] {
+        counted(p.as_node(), 0, 0, blocked, scoped, flags);
+        counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
+        counted(m.as_node(), 0, 1, 0, false, SUPPORTED | BY_CREATOR);
+        counted(t.as_node(), 0, 1, 0, false, SUPPORTED);
+        let mut reached: Vec<NodeRef> = Vec::new();
+        assert_eq!(end(p.as_node(), &mut sched, &mut reached), stops);
+        assert!(has_ended(p.lifetime()));
+        let ids: Vec<NodeId> = reached.iter().map(|node: &NodeRef| node.identity().id).collect();
+        assert_eq!(ids, [&c, &m, &t].map(|node: &NodeRef| node.identity().id));
+        for node in [&c, &m, &t] {
+            assert_eq!(count(&node.lifetime().support_edges), 0, "each lost the edge");
+        }
+        assert_eq!(count(&c.lifetime().blocking_parents), i64::from(scoped || blocked > 0));
+        assert_eq!(flags_of(m.lifetime()), SUPPORTED, "the creation lost only the creator's hold");
+    }
     sched.creations_mut().generation.clear();
     sched.subscribers.clear();
     drop(sched);
+    p.lifetime().scoped.store(false, Ordering::SeqCst);
+    p.lifetime().constant.store(false, Ordering::SeqCst);
     for (node, counts) in all.iter().zip(&before) {
         counts.restore(node.as_node());
     }
-    drop(writer);
-}
-
-#[test]
-fn a_crossing_up_marks_its_node_while_a_node_it_reaches_is_marked() {
-    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
-    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
-    p.scheduling().lock().subscribers.insert(
-        c.identity().id,
-        crate::access::sub_nodes::SubNode::NODE,
-        Arc::downgrade(&c),
-    );
-    // The child is up already: what it reaches may not be, unless it is scoped, which reaches nothing.
-    for (marks, scoped, marked) in [(0, false, 0), (INFLIGHT, false, INFLIGHT), (INFLIGHT, true, 0)] {
-        counted(p.as_node(), 0, 0, 0, false, 0);
-        counted(c.as_node(), 0, 1, 0, scoped, SUPPORTED | marks);
-        let mut reached: Vec<NodeRef> = Vec::new();
-        assert!(apply(&p, &mut p.scheduling().lock(), (true, false), &mut reached));
-        assert_eq!(flags_of(p.lifetime()) & INFLIGHT, marked, "marks {marks}, scoped {scoped}");
-    }
-    p.scheduling().lock().subscribers.clear();
-    counted(c.as_node(), 0, 0, 0, false, 0);
-    before_p.restore(p.as_node());
-    before_c.restore(c.as_node());
-}
-
-#[test]
-fn a_fall_whose_node_is_reached_meanwhile_leaves_it_supported_and_reaches_nothing() {
-    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
-    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
-    p.scheduling().lock().subscribers.insert(
-        c.identity().id,
-        crate::access::sub_nodes::SubNode::NODE,
-        Arc::downgrade(&c),
-    );
-    // The caller read no count and settles a fall, and by then an edge may have been added.
-    for (edges, falls) in [(1, false), (0, true)] {
-        counted(p.as_node(), 0, edges, 0, false, SUPPORTED);
-        counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
-        let mut reached: Vec<NodeRef> = Vec::new();
-        apply(&p, &mut p.scheduling().lock(), (false, false), &mut reached);
-        assert_eq!(flags_of(p.lifetime()), if falls { 0 } else { SUPPORTED }, "{edges} edges");
-        assert_eq!(reached.len(), usize::from(falls), "the child keeps its edge if its parent stays");
-        assert_eq!(count(&c.lifetime().support_edges), i64::from(!falls));
-    }
-    p.scheduling().lock().subscribers.clear();
-    before_p.restore(p.as_node());
-    before_c.restore(c.as_node());
-}
-
-#[test]
-fn a_node_that_blocks_or_unblocks_alone_is_never_marked_for_what_it_reaches() {
-    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
-    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
-    {
-        let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
-        sched.subscribers.insert(c.identity().id, crate::access::sub_nodes::SubNode::NODE, Arc::downgrade(&c));
-    }
-    // The child is down and not scoped: a rise would mark the node, a change of blocking does not.
-    for was_live in [false, true] {
-        counted(p.as_node(), 0, 0, 0, false, if was_live { SUPPORTED } else { 0 });
-        counted(c.as_node(), 0, 0, 0, false, 0);
-        let mut reached: Vec<NodeRef> = Vec::new();
-        let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
-        assert!(apply(&p, &mut sched, (was_live, true), &mut reached));
-        assert_eq!(flags_of(p.lifetime()) & INFLIGHT, 0, "was live: {was_live}");
-        assert_eq!(count(&c.lifetime().blocking_parents), 1, "the child counts the block");
-    }
-    p.scheduling().lock().subscribers.clear();
-    before_p.restore(p.as_node());
-    before_c.restore(c.as_node());
 }

@@ -73,22 +73,20 @@ def unseen_by_loom() -> list[str]:
 
 STEPS: list[Step] = [
     Step("fmt", ["cargo", "fmt", "--all", "--check"]),
-    # The runner's counters and their test build only with lithia-bench's `counters` feature.
-    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--features", "lithia-bench/counters",
-                    "--locked", "--", "-D", "warnings"]),
+    Step("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]),
     # `--all-targets` leaves out benches marked `bench = false`, which run only on request.
     Step("clippy-scaling", ["cargo", "clippy", "-p", "lithia-bench", "--bench", "scaling", "--bench", "cut_short",
                             "--locked", "--", "-D", "warnings"]),
     # It leaves out the runner too, which requires `tokio-full`.
     Step("clippy-runner", ["cargo", "clippy", "-p", "lithia-bench", "--bin", "lithia-bench", "--features",
-                           "tokio-full,counters", "--locked", "--", "-D", "warnings"]),
+                           "tokio-full", "--locked", "--", "-D", "warnings"]),
     Step("clippy-loom", ["cargo", "clippy", "-p", "lithia-core", "-p", "lithia-test", "--all-targets", "--locked", "--",
                          "-D", "warnings"], LOOM),
     # With `test-util`, so `lithia::testing` is documented as docs.rs shows it.
     Step("doc", ["cargo", "doc", "--no-deps", "-p", "lithia-core", "-p", "lithia-macro", "-p", "lithia-parsing",
                   "-p", "lithia-ecosystem", "--features", "lithia-core/test-util", "--locked"],
          {"RUSTDOCFLAGS": "-D warnings"}),
-    Step("test", ["cargo", "test", "--workspace", "--features", "lithia-bench/counters", "--locked"]),
+    Step("test", ["cargo", "test", "--workspace", "--locked"]),
     # lithia without its features, from a workspace of its own, where lithia-test cannot turn them on (spec §4.6).
     Step("features-off", ["cargo", "test", "--manifest-path", "crates/validation/features-off/Cargo.toml",
                           "--locked"]),

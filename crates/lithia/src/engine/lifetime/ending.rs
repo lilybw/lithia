@@ -19,9 +19,8 @@ use crate::engine::graph::scheduling::run_slot::RunSlot;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::constant;
-use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::counts::{add, count, flags_of, settle_later};
+use crate::engine::lifetime::support::counts::{add, count, end, flags_of, settle_later};
 use crate::engine::lifetime::support::edges::leave_maker;
 use crate::engine::lifetime::support::flags::{
     BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
@@ -170,21 +169,25 @@ pub(super) fn settle_at_rest(node: &NodeRef) {
 /// as out, with no lock held.
 pub(crate) fn end_after_last_emission(node: &NodeRef) {
     let _op: Operation = op::enter();
-    let kept: Option<Box<LostParents>> = {
+    let mut reached: Vec<NodeRef> = Vec::new();
+    {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         // Disposed of meanwhile.
         if node.visible_state().is_ghost() {
             return;
         }
-        if count(&node.lifetime().blocking_parents) > 0 {
-            // For good, though it lets go of the parents that block it.
-            add(&node.lifetime().blocking_parents, 1);
-        }
-        constant::make_constant(node.as_node(), &mut sched)
-    };
+        end(node.as_node(), &mut sched, &mut reached);
+    }
+    reached.into_iter().for_each(settle_later);
+    stop(node);
+}
+
+/// Stops the work of `node`, a constant that has just ended, and lets go of what a run would need. With no lock held.
+pub(super) fn stop(node: &NodeRef) {
+    let _op: Operation = op::enter();
+    drop(node.lifetime().support.lock().take());
     leave_maker(node);
-    settle_later(node.clone());
     protocol::lifecycle::retire(node);
     node.visible_state().drop_every_load().wake();
-    constant::let_go_of_what_a_run_needs(node, kept);
+    constant::let_go_of_what_a_run_needs(node);
 }

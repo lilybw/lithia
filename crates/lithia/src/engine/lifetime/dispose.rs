@@ -56,10 +56,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
         }
     };
     let Closed { lost_by, reached, recounted, outputs, kept } = closed;
-    for readers in recounted {
-        support::rise::rise(&readers);
-    }
-    reached.into_iter().for_each(support::counts::settle_later);
+    reached.into_iter().chain(recounted).for_each(support::counts::settle_later);
     let mut lost: Vec<(NodeRef, Stamp)> = Vec::new();
     for (id, reader) in children {
         match lost_by.get(&id) {
@@ -121,7 +118,7 @@ struct Closed {
     /// Nodes it wrote, which it supports no more.
     reached: Vec<NodeRef>,
     /// The readers of its living outputs.
-    recounted: Vec<Vec<NodeRef>>,
+    recounted: Vec<NodeRef>,
     /// The stamp and the states of its outputs that failed or recovered with it.
     outputs: (Stamp, SubNodesChanged),
     /// What it kept for the parents it lost itself.
@@ -153,7 +150,7 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
         });
     }
     item.close();
-    // Under the lock `parent_edge_lost` was called under: who takes it next sees both or neither, or a rise counts wrong.
+    // Under the lock `parent_edge_lost` was called under: who takes it next sees both or neither, or an edge counts wrong.
     visible.transition(phase::GHOST, phase::PENDING);
     let mut closed: Closed = Closed {
         lost_by,
@@ -190,7 +187,7 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
     // the node's own flags fall, so a reader of an output that is held never goes without support.
     crate::engine::sync::fence(Ordering::SeqCst);
     for index in 0..host.outputs().len() as u32 {
-        closed.recounted.push(support::edges::recount_output(host, sched, index));
+        closed.recounted.extend(support::edges::recount_output(host, sched, index));
     }
     ending::set_mark(host.as_node(), sched, false);
     closed.kept = sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take());
