@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! A node is held by a handle on it or on a node that reads it, and nothing else holds one (spec §10.1).
+
+use std::any::Any;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use lithia::{DerivedHandle, SourceHandle, dispose, node};
+use lithia_test::until;
+use tokio::sync::Semaphore;
+
+/// How a clock comes to live while it is held: scoped, or replaced as its maker runs again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LivesWhileHeld {
+    Scoped,
+    Replaced,
+}
+
+/// What outside is attached to a clock as its own handle goes.
+#[derive(Clone, Copy, Debug)]
+enum Attached {
+    Handle,
+    HeldReader,
+    HeldEndOfAChain,
+    Nothing,
+    UnheldEffect,
+    SlowUnheldReader,
+    HeldBodyThatPeeks,
+}
+
+/// Lets a clock's ticks through one by one, and counts them; the clock's body holds a clone until it is dropped.
+#[derive(Clone)]
+struct Ticks {
+    gate: Arc<Semaphore>,
+    given: Arc<AtomicU32>,
+}
+
+impl Ticks {
+    fn new() -> Ticks {
+        Ticks { gate: Arc::new(Semaphore::new(0)), given: Arc::default() }
+    }
+
+    /// A clock that ticks as the gate lets it.
+    fn clock(&self) -> SourceHandle<u32> {
+        let ticks: Ticks = self.clone();
+        node!(async move {
+            loop {
+                ticks.gate.acquire().await.unwrap().forget();
+                emit { node: ticks.given.fetch_add(1, Ordering::Relaxed) + 1 };
+            }
+        })
+    }
+
+    async fn go_on(&self) {
+        for _ in 0..3 {
+            let before: u32 = self.given.load(Ordering::Relaxed);
+            self.gate.add_permits(1);
+            until(|| self.given.load(Ordering::Relaxed) > before).await;
+            lithia::flush().await;
+        }
+    }
+
+    async fn end(self) {
+        until(|| Arc::strong_count(&self.gate) == 1).await;
+    }
+}
+
+/// A clock that lives while it is held, its handle let go of with `attached` in place; what is returned holds the rest.
+async fn let_go_of_a_clock(ticks: &Ticks, lives: LivesWhileHeld, attached: Attached) -> Vec<Box<dyn Any + Send>> {
+    let mut held: Vec<Box<dyn Any + Send>> = Vec::new();
+    let clock: SourceHandle<u32> = match lives {
+        LivesWhileHeld::Scoped => ticks.clock().scoped(),
+        LivesWhileHeld::Replaced => {
+            let (page, made): (SourceHandle<u32>, Arc<Mutex<Option<SourceHandle<u32>>>>) = (node!(1), Arc::default());
+            let (first, ticks): (Arc<Mutex<Option<SourceHandle<u32>>>>, Ticks) = (made.clone(), ticks.clone());
+            held.push(Box::new(node!(|page| {
+                if *page.get() == 1 {
+                    *first.lock().unwrap() = Some(ticks.clock());
+                }
+            })));
+            until(|| made.lock().unwrap().is_some()).await;
+            held.push(Box::new(page));
+            made.lock().unwrap().take().unwrap()
+        }
+    };
+    ticks.go_on().await;
+    match attached {
+        Attached::Nothing => {}
+        Attached::Handle => held.push(Box::new(clock.clone())),
+        Attached::HeldReader => held.push(Box::new(node!(|clock| *clock.get()))),
+        Attached::HeldEndOfAChain => {
+            let doubled: DerivedHandle<u32> = node!(|clock| *clock.get() * 2);
+            held.push(Box::new(node!(|doubled| *doubled.get() + 1)));
+        }
+        Attached::UnheldEffect => {
+            node!(|clock| drop(clock.get()));
+        }
+        Attached::SlowUnheldReader => {
+            let begun: Arc<Semaphore> = Arc::new(Semaphore::new(0));
+            let begins: Arc<Semaphore> = begun.clone();
+            node!(|clock| {
+                let _: u32 = *clock.get();
+                begins.add_permits(1);
+                std::future::pending::<()>().await;
+            });
+            begun.acquire().await.unwrap().forget();
+        }
+        Attached::HeldBodyThatPeeks => {
+            let go: SourceHandle<u32> = node!(0);
+            held.push(Box::new(node!(|go| *go.get() + *clock.get())));
+            held.push(Box::new(go));
+        }
+    }
+    lithia::flush().await;
+    drop(clock);
+    if let Some(page) = held.get(1).and_then(|page: &Box<dyn Any + Send>| page.downcast_ref::<SourceHandle<u32>>())
+        && lives == LivesWhileHeld::Replaced
+    {
+        page.set(2);
+    }
+    lithia::flush().await;
+    held
+}
+
+#[lithia::test]
+async fn a_clock_goes_on_while_it_or_what_reads_it_is_held() {
+    for lives in [LivesWhileHeld::Scoped, LivesWhileHeld::Replaced] {
+        for attached in [Attached::Handle, Attached::HeldReader, Attached::HeldEndOfAChain] {
+            println!("{lives:?}, {attached:?}");
+            let ticks: Ticks = Ticks::new();
+            let held: Vec<Box<dyn Any + Send>> = let_go_of_a_clock(&ticks, lives, attached).await;
+            ticks.go_on().await;
+            drop(held);
+            ticks.end().await;
+        }
+    }
+}
+
+#[lithia::test]
+async fn nothing_but_a_handle_holds_a_clock() {
+    for lives in [LivesWhileHeld::Scoped, LivesWhileHeld::Replaced] {
+        for attached in
+            [Attached::Nothing, Attached::UnheldEffect, Attached::SlowUnheldReader, Attached::HeldBodyThatPeeks]
+        {
+            println!("{lives:?}, {attached:?}");
+            let ticks: Ticks = Ticks::new();
+            let _held: Vec<Box<dyn Any + Send>> = let_go_of_a_clock(&ticks, lives, attached).await;
+            ticks.end().await;
+        }
+    }
+}
+
+/// A clock whose maker is disposed of is a node like any other: it ends with its next emission, though a reader is held.
+#[lithia::test]
+async fn a_clock_whose_maker_is_disposed_of_ends_with_its_next_emission_for_a_held_reader_too() {
+    let ticks: Ticks = Ticks::new();
+    let made: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+    let (makes, clock): (Arc<Mutex<Option<SourceHandle<u32>>>>, Ticks) = (made.clone(), ticks.clone());
+    let page: SourceHandle<u32> = node!(1);
+    let block: DerivedHandle<()> = node!(|page| {
+        let _: u32 = *page.get();
+        *makes.lock().unwrap() = Some(clock.clock());
+    });
+    drop(clock);
+    until(|| made.lock().unwrap().is_some()).await;
+    let tick: SourceHandle<u32> = made.lock().unwrap().take().unwrap();
+    let total: DerivedHandle<u32> = node!(|tick| *tick.get());
+    drop(tick);
+    lithia::flush().await;
+    dispose(&block);
+    drop(block);
+    lithia::flush().await;
+    ticks.gate.add_permits(1);
+    until(|| Arc::strong_count(&ticks.gate) == 1).await;
+    lithia::flush().await;
+    assert_eq!((*total.get(), ticks.given.load(Ordering::Relaxed)), (1, 1));
+}
+
+/// A loop nobody holds ends with the source it reads, though another reader of that source is held beside it.
+#[lithia::test]
+async fn a_loop_ends_with_its_source_though_another_reader_of_it_is_held() {
+    let (gate, given): (Arc<Semaphore>, Arc<AtomicU32>) = (Arc::new(Semaphore::new(0)), Arc::default());
+    let (opens, gives): (Arc<Semaphore>, Arc<AtomicU32>) = (gate.clone(), given.clone());
+    let config: SourceHandle<u32> = node!(1);
+    node!(async |config| {
+        let from: u32 = *config.get();
+        loop {
+            opens.acquire().await.unwrap().forget();
+            emit { node: from + gives.fetch_add(1, Ordering::Relaxed) };
+        }
+    });
+    drop(opens);
+    let _total: DerivedHandle<u32> = node!(|config| *config.get());
+    gate.add_permits(1);
+    until(|| given.load(Ordering::Relaxed) == 1).await;
+    lithia::flush().await;
+    drop(config);
+    lithia::flush().await;
+    gate.add_permits(1);
+    until(|| Arc::strong_count(&gate) == 1).await;
+    assert_eq!(given.load(Ordering::Relaxed), 2);
+}
+
+/// A save goes on for a reader that is held, and what it writes reaches the effect on it: its edges count while it lives.
+#[lithia::test]
+async fn what_a_save_held_through_its_reader_writes_reaches_the_effect_on_it() {
+    for (is_scoped, is_replaced) in [(false, false), (true, false), (false, true)] {
+        println!("scoped {is_scoped}, replaced {is_replaced}");
+        let (seen, answer): (Arc<AtomicU32>, Arc<Semaphore>) = (Arc::default(), Arc::new(Semaphore::new(0)));
+        let (sees, answers): (Arc<AtomicU32>, Arc<Semaphore>) = (seen.clone(), answer.clone());
+        let total: SourceHandle<u32> = node!(1);
+        node!(|total| sees.store(*total.get(), Ordering::Relaxed));
+        let open: SourceHandle<Option<SourceHandle<u32>>> = node!(Some(total));
+        let made: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+        let makes: Arc<Mutex<Option<SourceHandle<u32>>>> = made.clone();
+        let _page: DerivedHandle<()> = node!(|open| {
+            let Some(total) = (*open.get()).clone() else { return };
+            let answers: Arc<Semaphore> = answers.clone();
+            let save: SourceHandle<u32> = node!(async {
+                answers.acquire().await.unwrap().forget();
+                total.set(9);
+                0
+            });
+            *makes.lock().unwrap() = Some(if *is_scoped { save.scoped() } else { save });
+        });
+        until(|| made.lock().unwrap().is_some()).await;
+        let save: SourceHandle<u32> = made.lock().unwrap().take().unwrap();
+        let _reads: DerivedHandle<u32> = node!(|save| *save.get());
+        drop(save);
+        lithia::flush().await;
+        if is_replaced {
+            open.set(None);
+        }
+        lithia::flush().await;
+        answer.add_permits(1);
+        until(|| seen.load(Ordering::Relaxed) == 9).await;
+    }
+}
