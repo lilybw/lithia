@@ -651,6 +651,12 @@ fn records_for_one_propagation_window_merge_into_one() {
     assert_eq!((served[1].tokens, served[1].released, served[1].children_counted), (5, false, true));
     merge_served(&mut served, record(&e2, 1, true, low, false, 5));
     assert_eq!((served[1].tokens, served[1].released, served[1].children_counted), (6, false, true));
+    // Window order, whatever order they come in: a window's record is found by binary search.
+    let mut served: ServedList = ServedList::new();
+    merge_served(&mut served, record(&e2, 1, false, low, false, 6));
+    merge_served(&mut served, record(&e1, 1, false, low, false, 7));
+    let order: Vec<PropagationWindowId> = served.iter().map(|s: &ServedPropagationWindow| s.window.id).collect();
+    assert_eq!(order, [e1.id, e2.id]);
 }
 
 #[test]

@@ -1390,8 +1390,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "G56", "A change a run took in waiting for the run alone, so its window settles before the first poll of a load "
         "the run handed over (spec §7.2)",
         "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
-        "        if of_the_first_polls.is_none() || of_a_run",
-        "        if of_the_first_polls.is_none() || of_a_run.is_none() || of_a_run",
+        "                !of_a_run.as_deref_mut()",
+        "                of_a_run.is_some() && !of_a_run.as_deref_mut()",
         "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
     ),
     FaultInjectionTest(
