@@ -1529,8 +1529,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "G39", "The `Pending` of a node shown by its body before the load it awaits was polled, whose value may be there "
         "at once (spec §7.6)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {\n",
-        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) || true {\n",
+        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due) {\n",
+        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due) || true {\n",
         "edge", "a_block_that_suspends_during_the_first_step_of_a_load_from_outside_shows_no_pending",
     ),
     FaultInjectionTest(

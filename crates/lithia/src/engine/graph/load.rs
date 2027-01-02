@@ -109,7 +109,7 @@ struct AwaitedLoad {
     /// Its task, while the load waits and has one.
     task: Option<Box<LoadTask>>,
     /// It has yet to take its first step, which says whether its node is `Pending` (spec §7.6).
-    first_poll_due: bool,
+    first_step_due: bool,
 }
 
 /// The loads a node awaits: those under way, and the one that waits for them to end.
@@ -154,13 +154,13 @@ impl AwaitedLoads {
 
     /// `load`, which a node that awaits nothing any more was handed: dropped as it comes.
     pub(crate) fn refused(load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
-        DroppedLoads::of(Some(AwaitedLoads::of(AwaitedLoad { load, owner, task: None, first_poll_due: true })))
+        DroppedLoads::of(Some(AwaitedLoads::of(AwaitedLoad { load, owner, task: None, first_step_due: true })))
     }
 
     /// `load`, the latest write to the node, takes its place in `slot`; the loads it drops.
     pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
-        let next: AwaitedLoad = AwaitedLoad { load, owner, task: None, first_poll_due: true };
+        let next: AwaitedLoad = AwaitedLoad { load, owner, task: None, first_step_due: true };
         let Some(awaited) = slot else {
             *slot = Some(AwaitedLoads::of(next));
             return dropped;
@@ -187,7 +187,7 @@ impl AwaitedLoads {
         let at: usize = awaited.place_of(by)?;
         let owner: LoadOwner = awaited.under_way[at].owner;
         let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
-        awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
+        awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_step_due: true });
         Some(DroppedLoads { loads, ..DroppedLoads::default() })
     }
 
@@ -219,14 +219,14 @@ impl AwaitedLoads {
         self.place_of(load).is_some_and(|at: usize| self.under_way[at].owner == owner)
     }
 
-    /// Whether the first poll of all that is under way is yet to end.
-    pub(crate) fn first_poll_is_due(&self) -> bool {
-        self.under_way.iter().all(|held: &AwaitedLoad| held.first_poll_due)
+    /// Whether all that is under way has yet to take its first step.
+    pub(crate) fn first_step_is_due(&self) -> bool {
+        self.under_way.iter().all(|held: &AwaitedLoad| held.first_step_due)
     }
 
     /// `load` has taken its first step; whether it is under way.
-    pub(crate) fn first_poll_ended(&mut self, load: &Arc<Load>) -> bool {
-        self.place_of(load).map(|at: usize| self.under_way[at].first_poll_due = false).is_some()
+    pub(crate) fn first_step_ended(&mut self, load: &Arc<Load>) -> bool {
+        self.place_of(load).map(|at: usize| self.under_way[at].first_step_due = false).is_some()
     }
 
     /// Whom the loads under way were brought by.

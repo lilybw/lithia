@@ -164,15 +164,15 @@ impl VisibleState {
     }
 
     /// Its parents or its host-node fail it no more: it shows what it does by itself (spec §9.2), `Pending` for a load only
-    /// once its first poll left it awaited, whatever was shown before the failure (spec §7.6).
+    /// once its first step left it awaited, whatever was shown before the failure (spec §7.6).
     #[inline]
     pub(crate) fn inherit_no_more(&self) {
         if !self.inherits_a_failure() {
             return;
         }
         let awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let unpolled: bool = awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due);
-        let ended: u32 = phase::INHERITS_A_FAILURE | if unpolled { phase::STABILIZED_PENDING } else { 0 };
+        let first_step_is_due: bool = awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due);
+        let ended: u32 = phase::INHERITS_A_FAILURE | if first_step_is_due { phase::STABILIZED_PENDING } else { 0 };
         let previous: Option<Arc<Failure>> = self.inherited_failure.update(|record: &mut Option<Arc<Failure>>| {
             self.clear_bits(ended);
             record.take()
@@ -193,7 +193,7 @@ impl VisibleState {
     #[inline]
     pub(crate) fn body_begins(&self) {
         if self.inherits_a_failure() {
-            // Its first poll says whether it is `Pending` (spec §7.6).
+            // The run's first poll says whether the node is `Pending` (spec §7.6).
             self.clear_bits(phase::STABILIZED_PENDING);
             self.inherit_no_more();
         }
@@ -406,10 +406,10 @@ impl VisibleState {
         }
     }
 
-    /// As `show_pending`, with the loads locked: a load yet to be polled for the first time says it itself, once it has
-    /// been, as its value may be there at once.
+    /// As `show_pending`, with the loads locked: a load yet to take its first step says it itself, once it has,
+    /// as its value may be there at once.
     fn show_pending_beside(&self, awaited: &AwaitedLoadsSlot) {
-        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {
+        if !awaited.as_deref().is_some_and(AwaitedLoads::first_step_is_due) {
             self.stabilize_pending();
         }
     }
@@ -419,10 +419,10 @@ impl VisibleState {
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
     }
 
-    /// Lets the `Pending` of `load`, whose first poll left it awaited, be stabilized unless something dropped it since.
+    /// Lets the `Pending` of `load`, whose first step left it awaited, be stabilized unless something dropped it since.
     pub(crate) fn show_pending_for(&self, load: &Arc<Load>) {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        if awaited.as_deref_mut().is_some_and(|awaited: &mut AwaitedLoads| awaited.first_poll_ended(load)) {
+        if awaited.as_deref_mut().is_some_and(|awaited: &mut AwaitedLoads| awaited.first_step_ended(load)) {
             self.stabilize_pending();
         }
     }
