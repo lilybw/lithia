@@ -73,7 +73,8 @@ async fn let_go_of_a_clock(ticks: &Ticks, lives: LivesWhileHeld, attached: Attac
     let clock: SourceHandle<u32> = match lives {
         LivesWhileHeld::Scoped => ticks.clock().scoped(),
         LivesWhileHeld::Replaced => {
-            let (page, made): (SourceHandle<u32>, Arc<Mutex<Option<SourceHandle<u32>>>>) = (node!(1), Arc::default());
+            let page: SourceHandle<u32> = node!(1);
+            let made: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
             // Given away by the first run: the maker, which is held, keeps none.
             let for_the_clock: Arc<Mutex<Option<Ticks>>> = Arc::new(Mutex::new(Some(ticks.clone())));
             let first: Arc<Mutex<Option<SourceHandle<u32>>>> = made.clone();
@@ -153,6 +154,35 @@ async fn nothing_but_a_handle_holds_a_clock() {
             ticks.end().await;
         }
     }
+}
+
+/// A node disposed of reads nothing any more, so it holds nothing, whoever has a handle on it.
+#[lithia::test]
+async fn a_clock_ends_as_its_held_reader_is_disposed_of() {
+    let ticks: Ticks = Ticks::new();
+    let clock: SourceHandle<u32> = ticks.clock().scoped();
+    let total: DerivedHandle<u32> = node!(|clock| *clock.get());
+    drop(clock);
+    ticks.go_on().await;
+    dispose(&total);
+    ticks.end().await;
+}
+
+/// A constant reads nothing any more, so what it read ends with its own last handle, and what else reads that ends with it.
+#[lithia::test]
+async fn a_held_constant_holds_nothing_it_read() {
+    let (config, rates): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let price: DerivedHandle<u32> = node!(|config| *config.get());
+    price.node.scope();
+    let total: DerivedHandle<u32> = node!(|price| *price.get());
+    let captured: Arc<()> = Arc::default();
+    node!(|price, rates| drop((captured.clone(), price.get(), rates.get())));
+    lithia::flush().await;
+    dispose(&config);
+    lithia::flush().await;
+    drop(price);
+    until(|| Arc::strong_count(&captured) == 1).await;
+    drop(total);
 }
 
 /// A clock whose maker is disposed of is a node like any other: it ends with its next emission, though a reader is held.

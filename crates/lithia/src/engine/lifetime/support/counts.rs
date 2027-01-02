@@ -34,11 +34,9 @@ pub(in crate::engine::lifetime) fn flags_of(lifetime: &Lifetime) -> u32 {
     lifetime.support_flags.load(Ordering::SeqCst)
 }
 
-/// Whether something holds the node up, from its counts now; the fence makes one of two threads that each change a count
-/// and then ask see both changes. A disposed node's body gives its outputs no value any more, so of its own only the nodes
-/// that may write one of them still do (spec §10.4).
+/// Whether something holds the node up, from its counts now, under its scheduling lock. A disposed node's body gives its outputs
+/// no value any more, so of its own only the nodes that may write one of them still do (spec §10.4).
 pub(super) fn is_live(node: &dyn AnyNode) -> bool {
-    crate::engine::sync::fence(Ordering::SeqCst);
     let lifetime: &Lifetime = node.lifetime();
     if node.visible_state().is_ghost() {
         return lifetime.supporting_writers() > 0;
@@ -92,6 +90,7 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
         // Cleared before the counts are read: a handle that comes later waits for the lock, and one before is counted.
         let held_its_parents: bool =
             lifetime.support_flags.fetch_and(!HOLDS_ITS_PARENTS, Ordering::SeqCst) & HOLDS_ITS_PARENTS != 0;
+        seq_cst_handshake();
         let live: bool = is_live(node.as_node());
         (0..node.outputs().len())
             .for_each(|index: usize| recount_output(node, &mut sched, index, reached, &mut dropped));

@@ -71,19 +71,19 @@ impl std::error::Error for Failure {
     }
 }
 
-/// Error returned by the `try_` operations on a node freed by `lithia::dispose`.
+/// Error returned by `try_get` on a node that was disposed, and by the `try_` writes on one that has ended too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisposedError;
 
 impl fmt::Display for DisposedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the node was disposed")
+        f.write_str("the node was disposed or has ended")
     }
 }
 
 impl std::error::Error for DisposedError {}
 
-/// Error returned by `try_set` on a node freed by `lithia::dispose`, holding the value it was not given.
+/// Error returned by `try_set` on a node that was disposed or has ended, holding the value it was not given.
 /// `if let Err(lithia::SetError(order)) = queue.try_set(order) { retry.push(order); }`
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SetError<K>(pub K);
@@ -104,7 +104,7 @@ impl<K> fmt::Debug for SetError<K> {
 
 impl<K> fmt::Display for SetError<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the node was disposed, so the value was not written")
+        f.write_str("the node was disposed or has ended, so the value was not written")
     }
 }
 

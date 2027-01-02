@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lithia::{Accessor, DerivedHandle, SourceHandle, State, StateReader, node};
 use lithia_test::until;
@@ -132,20 +133,26 @@ async fn a_reader_that_comes_back_lets_a_node_go_on() {
     assert_eq!(*seen.lock().unwrap(), [10, 11, 12, 13]);
 }
 
-/// Once it has ended, a node a reader still holds keeps its last value, which its stream gives before it ends.
+/// Once it has ended, a node a reader still holds keeps its last value, which its stream gives before it ends; what reads it
+/// alone can change no more either, so that one's stream ends too.
 #[lithia::test]
 async fn an_ended_node_that_a_reader_holds_keeps_its_last_value() {
     let mut clock: Clock = Clock::new();
-    let mut values: lithia::Changes<u32> = clock.clock.as_ref().unwrap().changes();
+    let tick: DerivedHandle<u32> = clock.clock.take().unwrap();
+    let doubled: DerivedHandle<u32> = node!(|tick| *tick.get() * 2);
+    let (mut values, mut doubles): (lithia::Changes<u32>, lithia::Changes<u32>) = (tick.changes(), doubled.changes());
     lithia::flush().await;
     assert_eq!(*values.next().await.unwrap(), 10);
     // Holds the node, and reaches nothing until it is cloned.
-    let state: StateReader = clock.clock.take().unwrap().node.state();
+    let state: StateReader = tick.node.state();
+    drop(tick);
     let Clock { config, ticks, ended, .. } = clock;
     drop(config);
     ticks.add_permits(1);
     assert_eq!(*values.next().await.unwrap(), 11);
     assert!(values.next().await.is_none(), "the stream ends with the node");
+    let ends = async { while doubles.next().await.is_some() {} };
+    tokio::time::timeout(Duration::from_secs(10), ends).await.expect("the stream of what reads it ends too");
     until(|| ended.load(Ordering::SeqCst) == 1).await;
     assert_eq!(*state.get(), State::Ready);
 }

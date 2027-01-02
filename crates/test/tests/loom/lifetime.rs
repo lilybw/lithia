@@ -345,6 +345,37 @@ fn a_handle_comes_as_a_scoped_parent_goes() {
     a_handle_comes_as_its_node_is_let_go_of(false);
 }
 
+/// A handle comes on a reader as its last one goes: it holds the scoped node read, whose own handle goes after both
+/// (spec §10.1, §10.2).
+#[test]
+fn a_handle_that_comes_as_the_last_goes_holds_what_the_node_reads() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let seen: Notes = Notes::default();
+        let (rates, price, total): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let rates: SourceHandle<u32> = node!(1);
+            let price: DerivedHandle<u32> = node!(|rates| *rates.get());
+            price.node.scope();
+            let total: DerivedHandle<u32> = node!(|price| *price.get());
+            let sees: Notes = seen.clone();
+            node!(|total| sees.lock().unwrap().push(*total.get()));
+            (rates, price, total)
+        });
+        scope.flush();
+        let state: lithia::StateReader = total.node.state();
+        let falls: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(total));
+        let kept: lithia::StateReader = state.clone();
+        falls.join().unwrap();
+        drop(price);
+        scope.batch(|| rates.set(2));
+        scope.flush();
+        assert_eq!(all(&seen), [1, 2]);
+        drop((kept, state, rates));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// A child's last handle drops while its parent's does: the child's fall settles nothing only if it finds
 /// its flags in line, and then the parent's crossing down settles the child. Either way all are freed.
 #[test]
@@ -533,5 +564,28 @@ fn a_write_meets_the_ending_run_of_a_node_support_let_go_of() {
         assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
         assert_eq!(scope.live(), 1);
         drop(rates);
+    });
+}
+
+/// A scoped node's last handle goes as its run is to start: the propagation window that run was for settles, run or not
+/// (spec §7.2, §10.2).
+#[test]
+fn a_scoped_node_goes_as_its_run_is_to_start() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (input, price): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(3);
+            let price: DerivedHandle<u32> = node!(|input| *input.get() + 1).scoped();
+            (input, price)
+        });
+        scope.flush();
+        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(price));
+        scope.batch(|| input.set(4));
+        scope.flush();
+        other.join().unwrap();
+        scope.flush();
+        assert!(scope.settled(), "a propagation window the node left never settles");
+        assert_eq!(scope.live(), 1);
+        drop(input);
     });
 }
