@@ -13,9 +13,11 @@ use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::counts::{add_anchors, count, end, flags_of, has_ended, is_live, settle_one};
+use crate::engine::lifetime::support::counts::{
+    Settled, add_anchors, count, end, flags_of, has_ended, is_live, settle_one,
+};
 use crate::engine::lifetime::support::edges::{
-    add_writer, count_creation_edge, count_parent_edge, creation_lost, settle_output, writer_freed,
+    count_creation_edge, count_parent_edge, creation_lost, settle_output, writes_no_more,
 };
 use crate::engine::lifetime::support::flags::{
     BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, SUPPORTED,
@@ -114,24 +116,7 @@ fn a_node_its_creator_let_go_of_takes_back_the_edge_that_was_counted_once() {
 }
 
 #[test]
-fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
-    let (writer, target): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
-    let (w, t): (NodeRef, NodeRef) = (writer.node.erased(), target.node.erased());
-    let (before_w, before_t): (Counts, Counts) = (Counts::of(w.as_node()), Counts::of(t.as_node()));
-    for (writer_flags, edges) in [(0, 0), (SUPPORTED, 1), (SUPPORTED | BLOCKS, 1), (BLOCKS, 0)] {
-        reset(w.as_node(), writer_flags);
-        reset(t.as_node(), 0);
-        add_writer(&w, std::slice::from_ref(&t));
-        assert_eq!(count(&t.lifetime().support_edges), edges, "a writer marked {writer_flags}");
-        assert!(w.scheduling().lock().registered);
-        *t.lifetime().writing_nodes.lock() = None;
-    }
-    before_w.restore(w.as_node());
-    before_t.restore(t.as_node());
-}
-
-#[test]
-fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
+fn a_writer_whose_body_is_gone_gives_its_edges_back_once() {
     let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
     let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
@@ -139,33 +124,13 @@ fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
         std::slice::from_ref(&t),
         crate::api::options::Policies::new(),
     );
-    let w: NodeRef = writer.node.erased();
-    let (before_w, before_t): (Counts, Counts) = (Counts::of(w.as_node()), Counts::of(t.as_node()));
     let _op: Operation = crate::engine::lifetime::op::enter();
-    assert_eq!(count(&t.lifetime().support_edges), 1, "creation counted the edge");
-    // Whether it registered, the flags it was freed with, and the edges its target is left with.
-    for (registered, writer_flags, edges) in
-        [(true, SUPPORTED, 0), (true, SUPPORTED | BLOCKS, 0), (false, SUPPORTED, 1), (true, 0, 1)]
-    {
-        reset(w.as_node(), writer_flags);
-        t.lifetime().support_edges.store(1, Ordering::SeqCst);
-        writer_freed(w.as_node(), registered);
-        assert_eq!(count(&t.lifetime().support_edges), edges, "{registered} {writer_flags}");
-        t.lifetime().support_flags.store(before_t.flags, Ordering::SeqCst);
+    let counted = || (count(&t.lifetime().support_edges), t.lifetime().supporting_writers());
+    assert_eq!(counted(), (1, 1), "creation counted the edge");
+    for _ in 0..2 {
+        writes_no_more(writer.node.erased().as_node());
+        assert_eq!(counted(), (0, 0));
     }
-    before_w.restore(w.as_node());
-    before_t.restore(t.as_node());
-}
-
-#[test]
-fn support_holds_a_node_while_it_keeps_a_reference_to_it() {
-    let node: SourceHandle<u32> = source();
-    let n: NodeRef = node.node.erased();
-    assert!(!n.lifetime().support.lock().is_some());
-    *n.lifetime().support.lock() = Some(n.clone());
-    assert!(n.lifetime().support.lock().is_some());
-    n.lifetime().support.lock().take();
-    assert!(!n.lifetime().support.lock().is_some());
 }
 
 /// A node with `anchors` anchors, `edges` and `blocked` counts, scoped or not, and no flags.
@@ -339,8 +304,8 @@ fn an_end_counts_on_every_node_it_reaches() {
     );
     let (child, member): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let [p, c, m]: [NodeRef; 3] = [&writer, &child, &member].map(|handle: &SourceHandle<u32>| handle.node.erased());
-    let all: [&NodeRef; 4] = [&p, &t, &c, &m];
-    let before: [Counts; 4] = all.map(|node: &NodeRef| Counts::of(node.as_node()));
+    let all: [&NodeRef; 3] = [&p, &c, &m];
+    let before: [Counts; 3] = all.map(|node: &NodeRef| Counts::of(node.as_node()));
     let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
     sched.subscribers.insert(c.identity().id, SubNode::NODE, Arc::downgrade(&c));
     sched.creations_mut().generation.push(m.clone());
@@ -354,15 +319,15 @@ fn an_end_counts_on_every_node_it_reaches() {
         counted(p.as_node(), 0, 0, blocked, scoped, flags);
         counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
         counted(m.as_node(), 0, 1, 0, false, SUPPORTED | BY_CREATOR);
-        counted(t.as_node(), 0, 1, 0, false, SUPPORTED);
         let mut reached: Vec<NodeRef> = Vec::new();
-        assert_eq!(end(p.as_node(), &mut sched, &mut reached), stops);
+        assert_eq!(matches!(end(p.as_node(), &mut sched, &mut reached), Settled::Ended), stops);
         assert!(has_ended(p.lifetime()));
         let ids: Vec<NodeId> = reached.iter().map(|node: &NodeRef| node.identity().id).collect();
-        assert_eq!(ids, [&c, &m, &t].map(|node: &NodeRef| node.identity().id));
-        for node in [&c, &m, &t] {
+        assert_eq!(ids, [&c, &m].map(|node: &NodeRef| node.identity().id));
+        for node in [&c, &m] {
             assert_eq!(count(&node.lifetime().support_edges), 0, "each lost the edge");
         }
+        assert_eq!(count(&t.lifetime().support_edges), 1, "its body may still write until it is gone");
         assert_eq!(count(&c.lifetime().blocking_parents), i64::from(scoped || blocked > 0));
         assert_eq!(flags_of(m.lifetime()), SUPPORTED, "the creation lost only the creator's hold");
     }

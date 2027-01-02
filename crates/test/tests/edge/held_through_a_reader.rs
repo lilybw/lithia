@@ -5,7 +5,7 @@
 
 use std::any::Any;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 
 use lithia::{DerivedHandle, SourceHandle, dispose, node};
 use lithia_test::until;
@@ -237,4 +237,31 @@ async fn what_a_save_held_through_its_reader_writes_reaches_the_effect_on_it() {
         answer.add_permits(1);
         until(|| seen.load(Ordering::Relaxed) == 9).await;
     }
+}
+
+/// A node disposed of in the middle of a run holds up what that run may write until its body is gone, and no longer
+/// (spec §10.4).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn what_a_run_writes_after_its_node_was_disposed_of_reaches_the_effect_on_it() {
+    let nodes: usize = lithia::testing::live_nodes().await;
+    let (seen, at_work): (Arc<AtomicU32>, Arc<Semaphore>) = (Arc::default(), Arc::new(Semaphore::new(0)));
+    let (sees, begins): (Arc<AtomicU32>, Arc<Semaphore>) = (seen.clone(), at_work.clone());
+    let goes_on: Arc<Barrier> = Arc::new(Barrier::new(2));
+    let waits: Arc<Barrier> = goes_on.clone();
+    let total: SourceHandle<u32> = node!(1);
+    node!(|total| sees.store(*total.get(), Ordering::Relaxed));
+    let start: SourceHandle<u32> = node!(0);
+    let save: DerivedHandle<()> = node!(|start| {
+        let _ = start.get();
+        begins.add_permits(1);
+        waits.wait();
+        total.set(9);
+    });
+    at_work.acquire().await.unwrap().forget();
+    drop((start, total));
+    dispose(&save);
+    goes_on.wait();
+    until(|| seen.load(Ordering::Relaxed) == 9).await;
+    lithia::flush().await;
+    assert_eq!(lithia::testing::live_nodes().await, nodes);
 }

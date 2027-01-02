@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
-use crate::engine::graph::lifetime::{Lifetime, OutputLifetime, WritingNodes};
+use crate::engine::graph::lifetime::{Lifetime, OutputLifetime};
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 
@@ -18,7 +18,6 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, SUPPORTED};
-use crate::engine::sync::MutexGuard;
 
 /// Counts a new child's edge from `parent`, or from its output at `output`, read under the parent's scheduling lock as
 /// the child subscribes (spec §11.4 step 7).
@@ -67,50 +66,26 @@ pub(crate) fn parent_edge_lost(reader: &Lifetime, parent: &dyn AnyNode, output: 
 }
 
 /// Counts `delta` more support edges into `target` from a node that may write it.
-pub(super) fn count_writer_edge(target: &Lifetime, delta: i64) {
+fn count_writer_edge(target: &Lifetime, delta: i64) {
     if let Some(writers) = target.writing_nodes.lock().as_deref_mut() {
         writers.supporting += delta;
     }
     add(&target.support_edges, delta);
 }
 
-/// Takes back the writer's edges of a node that is being disposed, whose body writes no more, into `reached`; under its
-/// scheduling lock (spec §10.4).
-pub(crate) fn stop_writing(node: &dyn AnyNode, sched: &mut SchedulingState, reached: &mut Vec<NodeRef>) {
-    let registered: bool = std::mem::take(&mut sched.registered);
-    if !registered || flags_of(node.lifetime()) & SUPPORTED == 0 {
-        return;
-    }
-    for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
-        count_writer_edge(target.lifetime(), -1);
-        reached.push(target);
-    }
-}
-
-/// Registers `node` as a writer of `targets`, its edges counted under its own lock (spec §10.1, §11.4 step 1).
+/// Registers `node`, just made, as a writer of `targets`, which its edges count on (spec §10.1, §11.4 step 1).
 pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
-    let mut reached: Vec<NodeRef> = Vec::new();
-    {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        sched.registered = true;
-        let live: bool = flags_of(node.lifetime()) & SUPPORTED != 0;
-        for target in targets {
-            {
-                let mut writers: MutexGuard<'_, Option<Box<WritingNodes>>> = target.lifetime().writing_nodes.lock();
-                writers.get_or_insert_with(Box::default).nodes.push(Arc::downgrade(node));
-            }
-            if live {
-                count_writer_edge(target.lifetime(), 1);
-                reached.push(target.clone());
-            }
-        }
+    node.scheduling().lock().registered = true;
+    for target in targets {
+        target.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).nodes.push(Arc::downgrade(node));
+        count_writer_edge(target.lifetime(), 1);
+        settle_later(target.clone());
     }
-    reached.into_iter().for_each(settle_later);
 }
 
-/// Takes back a writer's edges as it is freed: its targets lose its support.
-pub(crate) fn writer_freed(node: &dyn AnyNode, registered: bool) {
-    if !registered || node.lifetime().support_flags.load(Ordering::SeqCst) & SUPPORTED == 0 {
+/// Takes back the writer's edges of `node`, whose body is gone for good, if it still has them; with no lock held (spec §10.4).
+pub(crate) fn writes_no_more(node: &dyn AnyNode) {
+    if !std::mem::take(&mut node.scheduling().lock().registered) {
         return;
     }
     for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {

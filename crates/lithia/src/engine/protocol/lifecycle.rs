@@ -23,6 +23,7 @@ use crate::engine::graph::scheduling::run_slot::{
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::ending;
+use crate::engine::lifetime::support::edges::writes_no_more;
 use crate::engine::protocol::after_unlock::{
     AfterUnlock, Release, drain, drain_returning_tokens, moved_on, release_or_fold,
 };
@@ -752,9 +753,13 @@ pub(crate) fn retire(node: &NodeRef) {
             None => None,
         }
     };
-    if let Some(control) = control {
-        control.cancel();
-        control.wake();
+    match control {
+        // Its writer edges go with the body it drops.
+        Some(control) => {
+            control.cancel();
+            control.wake();
+        }
+        None => writes_no_more(node.as_node()),
     }
     drain(&mut work);
 }

@@ -8,11 +8,11 @@ use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::engine::graph::lifetime::Lifetime;
-use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::ending;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children, creation_lost};
+use crate::engine::lifetime::support::edges::{counted_children, creation_lost, writes_no_more};
 use crate::engine::lifetime::support::flags::{
     BLOCKS, ENDS_WITH_NEXT_EMISSION, HANDLES_WATCHED, LAST_EMISSION_OUT, SUPPORTED,
 };
@@ -95,8 +95,7 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let lifetime: &Lifetime = node.lifetime();
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     let mut told_of_the_mark: Vec<Waker> = Vec::new();
-    let mut ends_later: bool = false;
-    let mut stops: bool = false;
+    let mut settled: Settled = Settled::GoesOn;
     {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         if node.visible_state().is_ghost() {
@@ -107,8 +106,9 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
             lifetime.support_flags.fetch_and(!HANDLES_WATCHED, Ordering::SeqCst);
             loop {
                 let live: bool = is_live(node.as_node());
-                ends_later = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
+                let ends_later: bool = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
                 if live || ends_later {
+                    settled = if ends_later { Settled::EndsLater } else { Settled::GoesOn };
                     // Whoever changed a count after it was read, and met the mark as it was, relies on it: read again.
                     if !ending::set_mark(node.as_node(), &mut sched, ends_later) {
                         break;
@@ -122,7 +122,7 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
                 if lifetime.support_flags.fetch_or(HANDLES_WATCHED, Ordering::SeqCst) & HANDLES_WATCHED == 0 {
                     continue;
                 }
-                stops = end(node.as_node(), &mut sched, reached);
+                settled = end(node.as_node(), &mut sched, reached);
                 break;
             }
         }
@@ -130,22 +130,33 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     }
     change.finish(node.as_node());
     told_of_the_mark.into_iter().for_each(Waker::wake);
-    if ends_later {
-        ending::settle_at_rest(node);
-    }
-    if stops {
-        ending::stop(node);
+    match settled {
+        Settled::GoesOn => {}
+        Settled::EndsLater => ending::settle_at_rest(node),
+        Settled::EndedAtRest => writes_no_more(node.as_node()),
+        Settled::Ended => ending::stop(node),
     }
 }
 
+/// How settling left a node.
+pub(in crate::engine::lifetime) enum Settled {
+    /// It is held up, or ended before.
+    GoesOn,
+    /// It ends with its next emission, or as its work is over.
+    EndsLater,
+    /// It has ended and has nothing to stop: merely nothing holds it up any more, and its value stays for what reads it.
+    EndedAtRest,
+    /// It has ended, and is to be stopped.
+    Ended,
+}
+
 /// Ends `node`, locked as `sched`, for good: it supports nothing from here on, and keeps what depends on it from running if
-/// it is scoped or was kept from running itself (spec §10.2). Whether it is to stop too: one at rest that merely nothing holds
-/// up any more has nothing to stop, and its value stays as it is for what reads it.
+/// it is scoped or was kept from running itself (spec §10.2).
 pub(in crate::engine::lifetime) fn end(
     node: &dyn AnyNode,
     sched: &mut SchedulingLockGuard<'_>,
     reached: &mut Vec<NodeRef>,
-) -> bool {
+) -> Settled {
     let lifetime: &Lifetime = node.lifetime();
     let blocks: bool = blocks_once_over(lifetime);
     let flags: u32 = lifetime.support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
@@ -153,11 +164,11 @@ pub(in crate::engine::lifetime) fn end(
         lifetime.support_flags.fetch_or(BLOCKS, Ordering::SeqCst);
     }
     count_change(node, sched, SUPPORTED, reached);
-    let stops: bool = blocks || flags & LAST_EMISSION_OUT != 0;
-    if stops {
-        lifetime.constant.store(true, Ordering::SeqCst);
+    if !blocks && flags & LAST_EMISSION_OUT == 0 {
+        return Settled::EndedAtRest;
     }
-    stops
+    lifetime.constant.store(true, Ordering::SeqCst);
+    Settled::Ended
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
@@ -228,11 +239,5 @@ pub(super) fn count_change(
     }
     if supports < 0 {
         reached.extend(sched.creations().filter(|member: &&NodeRef| creation_lost(member.lifetime())).cloned());
-    }
-    if sched.registered {
-        for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
-            count_writer_edge(target.lifetime(), supports);
-            reached.push(target);
-        }
     }
 }

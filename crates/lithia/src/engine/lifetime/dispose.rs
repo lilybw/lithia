@@ -55,8 +55,8 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
             }
         }
     };
-    let Closed { lost_by, reached, recounted, outputs, kept } = closed;
-    reached.into_iter().chain(recounted).for_each(support::counts::settle_later);
+    let Closed { lost_by, recounted, outputs, kept } = closed;
+    recounted.into_iter().for_each(support::counts::settle_later);
     let mut lost: Vec<(NodeRef, Stamp)> = Vec::new();
     for (id, reader) in children {
         match lost_by.get(&id) {
@@ -115,8 +115,6 @@ enum Closing {
 struct Closed {
     /// The children that lost it, each with the newest change of what it read.
     lost_by: BTreeMap<NodeId, Stamp>,
-    /// Nodes it wrote, which it supports no more.
-    reached: Vec<NodeRef>,
     /// The readers of its living outputs.
     recounted: Vec<NodeRef>,
     /// The stamp and the states of its outputs that failed or recovered with it.
@@ -152,13 +150,8 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
     item.close();
     // Under the lock `parent_edge_lost` was called under: who takes it next sees both or neither, or an edge counts wrong.
     visible.transition(phase::GHOST, phase::PENDING);
-    let mut closed: Closed = Closed {
-        lost_by,
-        reached: Vec::new(),
-        recounted: Vec::new(),
-        outputs: (Stamp::NONE, SubNodesChanged::none()),
-        kept: None,
-    };
+    let mut closed: Closed =
+        Closed { lost_by, recounted: Vec::new(), outputs: (Stamp::NONE, SubNodesChanged::none()), kept: None };
     // With the lock still held: a child linked later finds it closed, and what it shows as a ghost.
     match output {
         Some(index) => {
@@ -182,7 +175,6 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
     }
     let _: Stamp = host.visible_state().stabilize(host.identity().shape.disposed.0);
     closed.outputs = (host.stabilize(), failed);
-    support::edges::stop_writing(host.as_node(), sched, &mut closed.reached);
     // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
     // the node's own flags fall, so a reader of an output that is held never goes without support.
     crate::engine::sync::fence(Ordering::SeqCst);

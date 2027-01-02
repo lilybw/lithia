@@ -98,7 +98,7 @@ pub(crate) struct SchedulingState {
     pub(crate) unframed_writes_allowed: bool,
     /// On a chain root: writes delivered unframed whose propagation windows may still be under way, made by the first.
     pub(crate) waves: Option<Box<UnframedWaves>>,
-    /// Its writer edges count on its targets: set once it registered as their writer.
+    /// Its writer edges count on its targets: from its making until its body is gone for good.
     pub(crate) registered: bool,
     /// When the time of a node marked to end with its next emission is over, once a task of its work has begun it; all of
     /// them keep to it (spec §10.1).

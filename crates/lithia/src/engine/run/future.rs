@@ -102,6 +102,15 @@ fn start<K: NodeValue>(
 }
 
 impl<K: NodeValue> RunFuture<K> {
+    /// Its body was the last of a node that runs no more: what that may write loses its support (spec §10.4).
+    fn body_is_gone(&self) {
+        if let Some(node) =
+            RunTaskReference::upgrade(&self.control.node).filter(|node: &RunTaskReference| node.runs_no_more())
+        {
+            crate::engine::lifetime::support::edges::writes_no_more(node.as_node());
+        }
+    }
+
     /// A run of the node `node` refers to, whose identity is `identity`; the run takes `node` over.
     pub(crate) fn new(node: WeakNodeRef, identity: &Identity, ended: Option<Arc<RunControl>>) -> RunFuture<K> {
         let control: Arc<RunControl> = RunControl::for_run(node, identity, ended);
@@ -143,7 +152,13 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut RunFuture<K> = self.get_mut();
-        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_run(cx, &mut AfterUnlock::default()))
+        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| {
+            let polled: (Poll<()>, PropagationWindowTokens) = this.poll_run(cx, &mut AfterUnlock::default());
+            if polled.0.is_ready() {
+                this.body_is_gone();
+            }
+            polled
+        })
     }
 }
 
@@ -364,6 +379,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         };
         crate::engine::lifetime::drops::drop_later(state, None);
         control.body_is_gone();
+        self.body_is_gone();
         closes.close();
     }
 }
